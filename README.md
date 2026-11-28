@@ -9,4 +9,4 @@ Downscaling statistik CMCC-ESM2 SSP370 ke CHIRPS Banten, SPI, dan analisis keker
 4. `python tests/test_app.py` (harus `OK`).
 5. `streamlit run app/Home.py`
 
-Dashboard satu halaman. Aplikasi hanya membaca `results/`; tidak ada pelatihan model dan tidak perlu API key.
+Dashboard satu halaman untuk pembaca awam. Aplikasi hanya membaca `results/`; tidak ada pelatihan model dan tidak perlu API key.

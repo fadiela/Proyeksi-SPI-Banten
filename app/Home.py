@@ -1,4 +1,5 @@
-"""Dashboard satu layar. Hanya membaca results/ (dibuat notebook Tahap 14); tidak melatih model."""
+"""Dashboard satu layar untuk pembaca awam. Hanya membaca results/ (notebook Tahap 14); tidak melatih model."""
+import html
 import json
 from pathlib import Path
 
@@ -10,16 +11,18 @@ import streamlit as st
 R = Path(__file__).resolve().parents[1] / "results"
 BULAN = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"]
 DASAR = (1981, 2014)
+PERIODE = {"2026 sampai 2050": (2026, 2050), "2051 sampai 2075": (2051, 2075), "2076 sampai 2100": (2076, 2100)}
+JENIS = {"1 bulan (cuaca sesaat)": 1, "3 bulan (pertanian)": 3, "6 bulan (sungai)": 6, "9 bulan (sungai dan waduk)": 9, "12 bulan (air tanah dan waduk)": 12}
 MIN_SEL = 10
-# warna aman buta warna (Okabe-Ito); garis juga dibedakan dengan pola, tidak hanya warna
-GAYA = {"CHIRPS": ("#000000", "solid"), "RF": ("#0072B2", "solid"), "GCM mentah": ("#D55E00", "dash")}
-TINGGI_PETA, TINGGI_PANEL = 520, 480        # piksel, pas untuk layar 1920x1080; layar lebih kecil menggulung
 
-st.set_page_config(page_title="SPI Banten", layout="wide")
+st.set_page_config(page_title="Kekeringan Banten", layout="wide")
 st.markdown("""<style>
 header[data-testid="stHeader"], footer {display: none;}
-.block-container {max-width: 100%; padding: .6rem 1rem 0;}
-h1 {font-size: 1.35rem !important; padding: 0 !important;}
+.block-container {max-width: 100%; padding: .6rem 1.2rem 0;}
+.judul {background: linear-gradient(90deg, #0b5394, #107c6f); color: #fff; border-radius: 14px; padding: 12px 20px; margin-bottom: 4px;}
+.judul b {font-size: 1.5rem;} .judul div {font-size: 1.05rem; margin-top: 2px;}
+.kartu {color: #fff; border-radius: 14px; padding: 12px 18px; min-height: 138px;}
+.kartu small {font-size: .95rem;} .kartu strong {display: block; font-size: 1.9rem; line-height: 1.25; margin: 2px 0;}
 </style>""", unsafe_allow_html=True)
 
 if not (R / "summary.json").exists():
@@ -33,156 +36,104 @@ def js(nama):
 
 
 @st.cache_data
-def csv(nama, **kw):
-    return pd.read_csv(R / nama, **kw)
-
-
-@st.cache_data
 def data():
     with np.load(R / "data.npz", allow_pickle=False) as z:
         return {k: z[k] for k in z.files}
 
 
-def per_sel(sumber):
-    d = data()
-    return d["pr_gcm"][:, d["grid_gcm"]] if sumber == "GCM mentah" else d["pr_chirps" if sumber == "CHIRPS" else "pr_rf"]
+def potong(X, periode):
+    return X[(periode[0] - 1981) * 12:(periode[1] - 1980) * 12]
 
 
-def bulanan(X):
-    return pd.Series(X.mean(1), index=pd.date_range("1981-01-01", periods=len(X), freq="MS"))
+def kering_per_10th(spi, periode):
+    """Jumlah bulan kering (SPI <= -1) per 10 tahun untuk tiap sel."""
+    v = potong(spi, periode)
+    return 120 * (v <= -1).sum(0) / np.isfinite(v).sum(0)
+
+
+def kartu(kolom, warna, atas, angka, bawah):
+    kolom.markdown(f'<div class="kartu" style="background:{warna}"><small>{atas}</small><strong>{angka}</strong><small>{bawah}</small></div>', unsafe_allow_html=True)
 
 
 def tata(f, judul, tinggi, **kw):
-    f.update_layout(title=judul, height=tinggi, margin=dict(l=10, r=10, t=40, b=10), legend=dict(orientation="h", y=-0.15), **kw)
+    f.update_layout(title=judul, height=tinggi, margin=dict(l=10, r=10, t=42, b=10), paper_bgcolor="#ffffff", plot_bgcolor="#ffffff",
+                    legend=dict(orientation="h", y=-0.18), font=dict(size=13), **kw)
     st.plotly_chart(f, width="stretch")
 
 
-def garis(seri, judul, y, tinggi):
-    f = go.Figure([go.Scatter(x=s.index, y=s, name=n, mode="lines", line=dict(color=GAYA[n][0], dash=GAYA[n][1], width=1.5)) for n, s in seri.items()])
-    for x, teks in ((2015, "uji"), (2026, "proyeksi")):
-        f.add_vline(x=pd.Timestamp(x, 1, 1), line=dict(color="#555555", dash="dot"), annotation_text=teks)
-    tata(f, judul, tinggi, yaxis_title=y)
+s, d = js("summary.json"), data()
+atas = st.container()
+c = st.columns(3)
+wil = c[0].selectbox("Pilih daerah", ["Banten"] + sorted(set(d["kabkota"].tolist())))
+masa = c[1].selectbox("Pilih masa depan", list(PERIODE), index=2)
+jenis = c[2].selectbox("Lama kekeringan yang dilihat", list(JENIS), index=1)
+per, k = PERIODE[masa], JENIS[jenis]
+mask = np.ones(len(d["kabkota"]), bool) if wil == "Banten" else d["kabkota"] == wil
 
+spi = d[f"spi{k}_rf"].astype("float32")
+dulu_sel, nanti_sel = kering_per_10th(spi, DASAR), kering_per_10th(spi, per)
+dulu, nanti = float(dulu_sel[mask].mean()), float(nanti_sel[mask].mean())
+beda = round(nanti) - round(dulu)
+arah = "lebih sering" if beda >= 2 else "lebih jarang" if beda <= -2 else "hampir sama seringnya"
+hujan = lambda X, p: float(potong(X, p)[:, mask].mean())
+ubah = 100 * (hujan(d["pr_rf"], per) / hujan(d["pr_rf"], DASAR) - 1)
+gcm = d["pr_gcm"][:, d["grid_gcm"]]
+ubah_gcm = 100 * (hujan(gcm, per) / hujan(gcm, DASAR) - 1)
+kata = lambda x: "Hampir sama" if abs(x) < 2 else ("Naik" if x > 0 else "Turun")
+yakin = "Rendah" if not (s["spi_valid"] and s["rf_nyata_lebih_baik"]) else "Sedang"
 
-def peta(nilai, lat, lon, judul, skala, simetris):
-    m = dict(color=nilai, colorscale=skala, symbol="square", size=12, colorbar=dict(thickness=12))
-    if simetris:
-        v = float(np.nanmax(np.abs(nilai))) or 1.0
-        m.update(cmin=-v, cmax=v)
-    f = go.Figure(go.Scatter(x=lon, y=lat, mode="markers", marker=m, text=[f"{x:.2f}" for x in nilai], hoverinfo="x+y+text", showlegend=False))
+# ---------- jawaban utama ----------
+atas.markdown(f'<div class="judul"><b>Apakah {html.escape(wil)} akan lebih sering kering?</b>'
+              f'<div>Menurut model ini, pada {masa} bulan kering <u>{arah}</u> dibanding 1981 sampai 2014. Keyakinan: <u>{yakin.lower()}</u>.</div></div>', unsafe_allow_html=True)
+m = st.columns(3)
+kartu(m[0], "#a34100", "Bulan kering dalam 10 tahun (dari 120 bulan)", f"{dulu:.0f} → {nanti:.0f} bulan", "dulu (1981 sampai 2014) → nanti")
+kartu(m[1], "#0b5394", "Jumlah hujan rata-rata", f"{kata(ubah)} ({ubah:+.1f}%)", f"Model iklim dunia sebelum diperinci: {ubah_gcm:+.1f}%")
+alasan = "Gunakan sebagai gambaran awal, bukan ramalan." if yakin == "Rendah" else "Hanya satu model iklim dan satu skenario."
+f_var = R / "t12" / "sensitivitas_varians.csv"
+if wil == "Banten" and not s["spi_valid"] and f_var.exists():
+    v = pd.read_csv(f_var)
+    v = v[(v["skala"] == k) & (v["jendela"] == f"{per[0]}-{per[1]}")]
+    if len(v):
+        alasan = f"Hitungan pembanding memberi perubahan {1.2 * v['d_kering_normal_variabilitas_CHIRPS_pp'].iloc[0]:+.0f} bulan per 10 tahun."
+kartu(m[2], "#5b2c83", "Seberapa bisa dipercaya?", yakin, alasan)
+if mask.sum() < MIN_SEL:
+    st.warning(f"Data {wil} hanya {int(mask.sum())} titik, jadi hasilnya kurang kuat.")
+
+# ---------- peta dan grafik ----------
+kiri, kanan = st.columns(2)
+with kiri:
+    z = (nanti_sel - dulu_sel)[mask]
+    batas = float(np.nanmax(np.abs(z))) or 1.0
+    f = go.Figure(go.Scatter(
+        x=d["lon"][mask], y=d["lat"][mask], mode="markers", showlegend=False, hoverinfo="text",
+        text=[f"{n}: {abs(v):.0f} bulan {'lebih banyak' if v >= 0 else 'lebih sedikit'} per 10 tahun" for n, v in zip(d["kabkota"][mask], z)],
+        marker=dict(color=z, colorscale="RdBu_r", cmin=-batas, cmax=batas, symbol="square", size=12 if wil == "Banten" else 18, colorbar=dict(title="bulan", thickness=14))))
     if (R / "batas.geojson").exists():
         for ft in js("batas.geojson")["features"]:
             g = ft["geometry"]
             for pol in ([g["coordinates"]] if g["type"] == "Polygon" else g["coordinates"]):
                 xy = np.asarray(pol[0])
-                f.add_trace(go.Scatter(x=xy[:, 0], y=xy[:, 1], mode="lines", line=dict(color="black", width=1), hoverinfo="skip", showlegend=False))
-    tata(f, judul, TINGGI_PETA, yaxis=dict(scaleanchor="x"))
-
-
-s, d = js("summary.json"), data()
-
-# ---------- judul dan kendali ----------
-k = st.columns([3, 2, 2, 3, 3])
-k[0].title("Proyeksi hujan dan SPI Banten")
-wil = k[1].selectbox("Wilayah", ["Banten"] + sorted(set(d["kabkota"].tolist())))
-skala = k[2].selectbox("Skala SPI (bulan)", [1, 3, 6, 9, 12], index=1)
-a, b = k[3].slider("Jendela proyeksi", 2026, 2100, (2076, 2100))
-KERING = {"kering_%": "Frekuensi bulan kering (%)", "peristiwa_per_dekade": "Kejadian kering per dekade",
-          "durasi_rata2": "Durasi kering (bulan)", "intensitas_rata2": "Intensitas kering"}
-lapisan = k[4].selectbox("Lapisan peta", ["Perubahan hujan RF", "Perubahan hujan GCM", "Hujan CHIRPS", "Bias GCM mentah"] + list(KERING.values()))
-mask = np.ones(len(d["kabkota"]), bool) if wil == "Banten" else d["kabkota"] == wil
-
-catatan = []
-if not s["spi_valid"]:
-    catatan.append("SPI RF tidak lolos uji validitas (Tahap 11), jadi angka kekeringan RF bersyarat pada model dan cenderung terlalu besar.")
-if not s["rf_nyata_lebih_baik"]:
-    catatan.append("RF belum nyata lebih baik daripada klimatologi.")
-if mask.sum() < MIN_SEL:
-    catatan.append(f"{wil} hanya {int(mask.sum())} sel: hasil kurang kuat.")
-if catatan:
-    st.warning(" ".join(catatan))
-
-# ---------- angka utama ----------
-rata = lambda n, x, y: float(per_sel(n)[(x - 1981) * 12:(y - 1980) * 12][:, mask].mean())
-spi = d[f"spi{skala}_rf"][:, mask].astype("float32")
-kering = lambda x, y: float(100 * np.mean((v := spi[(x - 1981) * 12:(y - 1980) * 12])[np.isfinite(v)] <= -1))
-m = st.columns(4)
-m[0].metric(f"Perubahan hujan RF, {a}-{b}", f"{100 * (rata('RF', a, b) / rata('RF', *DASAR) - 1):+.1f}%")
-m[1].metric(f"Perubahan hujan GCM, {a}-{b}", f"{100 * (rata('GCM mentah', a, b) / rata('GCM mentah', *DASAR) - 1):+.1f}%")
-m[2].metric(f"Bulan kering SPI-{skala} RF, {a}-{b}", f"{kering(a, b):.1f}%", f"{kering(a, b) - kering(*DASAR):+.1f} poin vs 1981-2014", delta_color="inverse")
-m[3].metric("Model", s["model"])
-
-# ---------- peta dan panel ----------
-kiri, kanan = st.columns([5, 7])
-with kiri:
-    lat, lon = d["lat"], d["lon"]
-    if lapisan.startswith("Perubahan"):
-        n = "RF" if lapisan.endswith("RF") else "GCM mentah"
-        X = per_sel(n)
-        v = 100 * (X[(a - 1981) * 12:(b - 1980) * 12].mean(0) / X[:34 * 12].mean(0) - 1)
-        peta(v, lat, lon, f"{lapisan} (%), {a}-{b} vs 1981-2014", "RdBu", True)
-    elif lapisan == "Hujan CHIRPS":
-        peta(d["pr_chirps"].mean(0), lat, lon, "Hujan CHIRPS 1981-2025 (mm/bulan)", "Blues", False)
-    elif lapisan == "Bias GCM mentah":
-        peta((per_sel("GCM mentah")[:540] - d["pr_chirps"]).mean(0), lat, lon, "Bias GCM mentah 1981-2025 (mm/bulan)", "RdBu", True)
-    else:
-        kol = next(c for c, t in KERING.items() if t == lapisan)
-        ps = csv("t12/metrik_kekeringan_per_sel_RF.csv.gz")
-        ps = ps[ps["skala"] == skala]
-        jendela = st.selectbox("Periode kekeringan", list(ps["jendela"].unique()))
-        p = ps[ps["jendela"] == jendela]
-        peta(p[kol].to_numpy(), lat[p["sel"]], lon[p["sel"]], f"{lapisan}, SPI-{skala} RF, {jendela}", "YlOrRd", False)
-
+                f.add_trace(go.Scatter(x=xy[:, 0], y=xy[:, 1], mode="lines", line=dict(color="#333333", width=1), hoverinfo="skip", showlegend=False))
+    tata(f, "Di mana berubah? Merah: makin kering, biru: berkurang", 440, yaxis=dict(scaleanchor="x", visible=False), xaxis=dict(visible=False))
 with kanan:
-    tab = st.tabs(["Hujan", "SPI", "Kekeringan", "Model", "Evaluasi GCM", "Metode"])
-    B = {n: bulanan(per_sel(n)[:, mask]) for n in GAYA}
-    with tab[0]:
-        garis({n: x.groupby(x.index.year).sum().set_axis(pd.date_range("1981-01-01", periods=len(x) // 12, freq="YS")) for n, x in B.items()},
-              f"Total hujan tahunan, {wil}", "mm/tahun", 250)
-        f = go.Figure()
-        for n, x, y in (("CHIRPS", *DASAR), ("RF", a, b), ("GCM mentah", a, b)):
-            t = B[n][str(x):str(y)]
-            f.add_trace(go.Bar(x=BULAN, y=t.groupby(t.index.month).mean(), name=f"{n} {x}-{y}", marker_color=GAYA[n][0]))
-        tata(f, "Klimatologi bulanan", 230, barmode="group", yaxis_title="mm/bulan")
-    with tab[1]:
-        S = {"CHIRPS": pd.DataFrame(d[f"spi{skala}_chirps"][:, mask].astype("float32")).mean(axis=1),
-             "RF": pd.DataFrame(spi).mean(axis=1)}
-        for x in S.values():
-            x.index = pd.date_range("1981-01-01", periods=len(x), freq="MS")
-        garis(S, f"SPI-{skala}, rata-rata sel {wil}", "SPI", 250)
-        t = S["RF"].dropna()
-        z = t.groupby([t.index.year, t.index.month]).mean().unstack()
-        tata(go.Figure(go.Heatmap(z=z.values.T, x=z.index, y=BULAN, colorscale="RdBu", zmin=-3, zmax=3)), f"SPI-{skala} RF per bulan dan tahun", 230)
-    with tab[2], st.container(height=TINGGI_PANEL):
-        kb = csv("t12/kabkota_kekeringan.csv")
-        st.caption("Per kabupaten/kota")
-        st.dataframe(kb[(kb["skala"] == skala) & ((wil == "Banten") | (kb["kabkota"] == wil))], hide_index=True, width="stretch")
-        for judul, f in (("Perubahan antarperiode", "perubahan_kekeringan"), ("Tren", "tren_kekeringan"), ("Pengaruh variabilitas RF", "sensitivitas_varians")):
-            st.caption(judul)
-            st.dataframe(csv(f"t12/{f}.csv"), hide_index=True, width="stretch")
-    with tab[3], st.container(height=TINGGI_PANEL):
-        mt = csv("t08/metrik_keseluruhan.csv", index_col=0)
-        ukur = st.selectbox("Metrik uji 2015-2025", list(mt.columns))
-        tata(go.Figure(go.Bar(x=mt.index, y=mt[ukur])), ukur, 260)
-        for alasan in s["alasan_model"]:
-            st.write("- " + alasan)
-        st.dataframe(csv("t08/kriteria_skor.csv"), hide_index=True, width="stretch")
-        st.caption("Permutation importance")
-        st.dataframe(csv("t07/importance_permutasi.csv"), hide_index=True, width="stretch")
-        st.json(js("t07/hiperparameter_terbaik.json"), expanded=False)
-    with tab[4], st.container(height=TINGGI_PANEL):
-        pb = csv("t03/baseline_per_bulan.csv")
-        ukur = st.selectbox("Metrik per bulan", [c for c in pb.columns if c != "grup"])
-        tata(go.Figure(go.Bar(x=pb["grup"], y=pb[ukur])), f"GCM mentah: {ukur}", 280)
-        st.dataframe(csv("t03/baseline_per_kabkota.csv"), hide_index=True, width="stretch")
-    with tab[5], st.container(height=TINGGI_PANEL):
-        st.markdown("""
-**Alur:** data CMCC-ESM2 (SSP370) dan CHIRPS, downscaling statistik ke 396 sel, SPI, analisis kekeringan.
+    nama = ["1981-2014"] + [f"{a}-{b}" for a, b in PERIODE.values()]
+    nilai = [float(kering_per_10th(spi, p)[mask].mean()) for p in [DASAR, *PERIODE.values()]]
+    pilih = f"{per[0]}-{per[1]}"
+    f = go.Figure(go.Bar(x=nama, y=nilai, text=[f"{v:.0f}" for v in nilai], textposition="outside", cliponaxis=False,
+                         marker=dict(color=["#2a9d8f", "#e9c46a", "#f4a261", "#d1495b"], line=dict(color="#111111", width=[3 if n == pilih else 0 for n in nama]))))
+    tata(f, "Bulan kering per 10 tahun", 220, yaxis=dict(visible=False, range=[0, max(nilai) * 1.25]))
+    f = go.Figure()
+    for label, p, warna in (("Dulu (1981-2014)", DASAR, "#2a9d8f"), (f"Nanti ({pilih})", per, "#e76f51")):
+        f.add_trace(go.Bar(x=BULAN, y=potong(d["pr_rf"], p)[:, mask].reshape(-1, 12, int(mask.sum())).mean((0, 2)), name=label, marker_color=warna))
+    tata(f, "Hujan tiap bulan (mm)", 220, barmode="group")
 
-- Model dilatih dan divalidasi pada 1981-2014, diuji pada 2015-2025. Koreksi bias tambahan tidak dipakai.
-- SPI memakai distribusi Gamma per bulan dan sel, dengan parameter dari 1981-2014.
-- Bulan kering: SPI <= -1. Kejadian kekeringan: minimal 2 bulan berturut-turut.
-
-**Keterbatasan:** satu GCM, satu skenario, satu anggota ensemble, sehingga hasil ini satu lintasan dan bukan rentang ketidakpastian.
-Hanya 4 sel GCM menutupi Banten. Sinyal perubahan GCM teredam oleh model. SPI wilayah adalah rata-rata SPI antar sel.
+with st.expander("Cara membaca dan batas hasil ini"):
+    st.markdown("""
+- **Bulan kering** adalah bulan yang jauh lebih sedikit hujannya daripada biasanya untuk bulan itu (indeks SPI -1 atau lebih rendah).
+- Angka masa depan berasal dari **satu model iklim** (CMCC-ESM2) dengan **skenario emisi tinggi** (SSP3-7.0), lalu diperinci dengan komputer memakai data hujan satelit dan stasiun (CHIRPS).
+- Model rincian ini **belum terbukti lebih baik** daripada rata-rata hujan masa lalu, dan indeks kekeringannya **belum lolos uji mutu**. Perubahan bulan kering cenderung terlalu besar.
+- Hasil ini membantu diskusi dan perencanaan awal. Ini bukan ramalan untuk tahun tertentu.
+""" if yakin == "Rendah" else """
+- **Bulan kering** adalah bulan dengan indeks SPI -1 atau lebih rendah.
+- Hasil berasal dari satu model iklim (CMCC-ESM2) dan satu skenario (SSP3-7.0). Ini bukan ramalan untuk tahun tertentu.
 """)

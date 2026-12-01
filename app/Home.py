@@ -1,6 +1,6 @@
 # Dashboard satu halaman: proyeksi kekeringan (SPI) Banten 2026-2100.
 # Membaca hanya folder results/ (tidak ada pelatihan model saat aplikasi berjalan).
-# Metode: downscaling deterministik QDM, CMCC-ESM2 SSP370 -> CHIRPS 0,05 derajat. Kontrak data: lihat Tahap 14.
+# Metode: downscaling statistik tanpa perfect prognosis (GLM, RF, XGBoost, NN, dan ensemble rata-ratanya), CMCC-ESM2 SSP370 -> CHIRPS 0,05 derajat. Kontrak data: lihat Tahap 14.
 import json
 import re
 from pathlib import Path
@@ -76,21 +76,20 @@ def muat():
         gj = json.loads((R / "batas.geojson").read_text(encoding="utf-8"))
     except Exception:
         gj = None
-    return D, S, gj, _csv(R / "t12" / "perubahan_kekeringan.csv"), _csv(R / "t10" / "evaluasi_split.csv")
+    return D, S, gj, _csv(R / "t12" / "perubahan_kekeringan.csv"), _csv(R / "t08" / "metrik_ensemble.csv", index_col=0)
 
 
 if not (R / "data.npz").exists() or not (R / "summary.json").exists():
     st.error("Folder results/ belum lengkap (data.npz atau summary.json tidak ditemukan). Jalankan Tahap 14, lalu kirim results/ ke repo.")
     st.stop()
 
-D, SUM, GJ, TAB_CHG, EVAL = muat()
-SER = "qdm" if "pr_qdm" in D else "rf"                                  # nama deret hasil downscaling di data.npz
-MODEL = "QDM" if SER == "qdm" else str(SUM.get("model", "RF")).replace(" (penuh)", "")
+D, SUM, GJ, TAB_CHG, EV = muat()
+OPSI = {m: s for m, s in (("Ensemble", "ensemble"), ("RF", "rf")) if f"pr_{s}" in D}      # model downscaling yang tersedia di data.npz
+if not OPSI:
+    st.error("data.npz tidak memuat deret hasil downscaling (pr_ensemble atau pr_rf). Jalankan ulang Tahap 14.")
+    st.stop()
 KAB, LAT, LON, N = D["kabkota"].astype(str), D["lat"], D["lon"], len(D["lat"])
-YR_M = 1981 + np.arange(D[f"pr_{SER}"].shape[0]) // 12
 YR_C = 1981 + np.arange(D["pr_chirps"].shape[0]) // 12
-SPI_VALID = bool(SUM.get("spi_valid", False))
-LOLOS = SUM.get("qdm_mengalahkan_gcm_mentah", {})
 
 
 def p(x, d=1, plus=False):
@@ -190,7 +189,12 @@ def galat(nama, e):
 
 
 # ---------------------------------------------------------------- kontrol
-c0, c1, c2, c3 = st.columns([3.4, 1.35, 2.0, 1.45], gap="small")
+c0, cm, c1, c2, c3 = st.columns([2.9, 1.25, 1.25, 1.9, 1.4], gap="small")
+with cm:
+    MODEL = st.selectbox("Model", list(OPSI), index=0)
+SER = OPSI[MODEL]                                                          # nama deret di data.npz: "ensemble" atau "rf"
+YR_M = 1981 + np.arange(D[f"pr_{SER}"].shape[0]) // 12
+SPI_VALID = bool(SUM.get("spi_valid_ensemble" if SER == "ensemble" else "spi_valid", False))
 with c0:
     st.markdown(f'<div class="judul">Proyeksi Kekeringan Banten 2026–2100</div><div class="sub">CMCC-ESM2 SSP370 → CHIRPS 0,05° · {MODEL} · {int(SUM.get("n_sel", N))} sel</div>', unsafe_allow_html=True)
 with c1:
@@ -214,12 +218,11 @@ KM, KC = kering_sel(SER, K), kering_sel("chirps", K)
 f0, f1 = float(np.nanmean(KM[CELLS, 0])), float(np.nanmean(KM[CELLS, 2 + list(JEND).index(WIN)])); df_ = f1 - f0
 teruskan = (abs(d_m) >= 0.8 * abs(d_g) and d_m * d_g > 0) if abs(d_g) >= 1 else None     # sinyal GCM sampai ke hasil downscaling
 
-ev = None
-if EVAL is not None:
-    try:
-        ev = EVAL[EVAL["split"].str.startswith("S2")].set_index("metode")
-    except Exception:
-        ev = None
+# validasi uji 2015-2025 (deterministik): KS D model, GCM mentah, dan klimatologi sel x bulan
+NAMA_EV = {"ensemble": "Ensemble rata-rata", "rf": "RF (penuh)"}[SER]
+ks_m = ks_g = ks_1 = None
+if EV is not None and {NAMA_EV, "R0 GCM mentah", "R1 klimatologi"} <= set(EV.index):
+    ks_m, ks_g, ks_1 = (float(EV.loc[n, "KS_D"]) for n in (NAMA_EV, "R0 GCM mentah", "R1 klimatologi"))
 
 kata = "lebih kering" if d_g < 0 else "lebih basah"
 kalimat_m = "meneruskan sinyal itu" if teruskan else "memberi sinyal yang lebih kecil atau berbeda" if teruskan is False else "memberi perubahan kecil"
@@ -237,8 +240,8 @@ k1, k2, k3, k4 = st.columns(4, gap="small")
 kpi(k1, "Hujan tahunan (pengamatan)", f"{p(a_c.mean(), 0)} mm/th", f"CHIRPS 1981–2025 · {NAMA_WIL}", COL["chirps"])
 kpi(k2, f"Perubahan hujan {W}", f"{MODEL} {p(d_m, 1, True)}% · GCM {p(d_g, 1, True)}%", "vs 1981–2014", COL["ok"] if teruskan else COL["warn"])
 kpi(k3, f"Bulan kering (SPI-{K} ≤ −1)", f"{p(f1, 0)}%", f"dari {p(f0, 0)}% pada 1981–2014 ({p(df_, 0, True)} pp)", COL["bad"] if df_ > 0 else COL["ok"])
-if ev is not None and {"QDM", "R0 GCM mentah"} <= set(ev.index):
-    kpi(k4, "Kecocokan sebaran (uji 2015–2025)", f"KS D {p(ev.loc['QDM', 'KS_D'], 2)}", f"GCM mentah {p(ev.loc['R0 GCM mentah', 'KS_D'], 2)} · 0 = sama", COL["ok"] if all(LOLOS.values()) else COL["warn"])
+if ks_m is not None:
+    kpi(k4, "Kecocokan sebaran (uji 2015–2025)", f"KS D {p(ks_m, 2)}", f"GCM mentah {p(ks_g, 2)} · klimatologi {p(ks_1, 2)} · 0 = sama", COL["ok"] if ks_m < ks_1 else COL["warn"])
 else:
     kpi(k4, "Kecocokan sebaran", "—", "tabel validasi belum diekspor", COL["info"])
 
@@ -324,14 +327,15 @@ with e1, st.container(border=True):
 with e2, st.container(border=True):
     judul("Validasi model", "uji 2015–2025")
     try:
-        urut = [("R0 GCM mentah", "GCM mentah", COL["gcm"]), ("Delta change", "Delta change", COL["abu"]), ("EQM", "EQM", COL["abu"]), ("QDM", "QDM ★", COL["model"])]
-        if ev is None:
-            raise ValueError("results/t10/evaluasi_split.csv belum diekspor")
-        urut = [u for u in urut if u[0] in ev.index]
+        if EV is None:
+            raise ValueError("results/t08/metrik_ensemble.csv belum diekspor")
+        urut = [("R0 GCM mentah", "GCM mentah", COL["gcm"]), ("R1 klimatologi", "Klimatologi", COL["chirps"]), ("GLM (penuh)", "GLM", COL["abu"]), ("NN (penuh)", "NN", COL["abu"]),
+                ("RF (penuh)", "RF", COL["abu"]), ("XGB (penuh)", "XGB", COL["abu"]), ("Ensemble rata-rata", "Ensemble", COL["abu"])]
+        urut = [(k, n + (" ★" if k == NAMA_EV else ""), COL["model"] if k == NAMA_EV else c) for k, n, c in urut if k in EV.index]
         nama = [u[1] for u in urut]; warna = [u[2] for u in urut]
         fig = make_subplots(rows=1, cols=2, shared_yaxes=True, horizontal_spacing=0.06, subplot_titles=("Beda sebaran (KS D)", "Galat kuantil (mm/bln)"))
-        for c, (kol, d) in enumerate([("KS_D", 2), ("RMSE_kuantil_mm", 0)], start=1):
-            v = [float(ev.loc[u[0], kol]) for u in urut]
+        for c, (kol, d) in enumerate([("KS_D", 2), ("RMSE_kuantil", 0)], start=1):
+            v = [float(EV.loc[u[0], kol]) for u in urut]
             fig.add_trace(go.Bar(y=nama, x=v, orientation="h", marker_color=warna, text=[p(x, d) for x in v], textposition="outside", cliponaxis=False, showlegend=False, hovertemplate="%{y}: %{x:.3f}<extra></extra>"), row=1, col=c)
             fig.update_xaxes(range=[0, max(v) * 1.3], row=1, col=c)
         fig.update_yaxes(autorange="reversed", automargin=True); fig.update_annotations(font_size=11)
@@ -341,12 +345,18 @@ with e2, st.container(border=True):
 
 with e3, st.container(border=True):
     judul("Tingkat keyakinan")
-    sebaran_ok = bool(LOLOS) and all(LOLOS.values())
+    if ks_m is None:
+        sebaran = (COL["info"], "Belum ada", "Hasil uji belum diekspor")
+    elif ks_m < ks_1:
+        sebaran = (COL["ok"], "Lebih baik dari klimatologi", f"KS D {p(ks_m, 2)} vs klimatologi {p(ks_1, 2)}")
+    elif ks_m < ks_g:
+        sebaran = (COL["warn"], "Lebih baik dari GCM mentah", f"Belum melampaui klimatologi (KS D {p(ks_m, 2)} vs {p(ks_1, 2)})")
+    else:
+        sebaran = (COL["bad"], "Belum lolos", f"KS D {p(ks_m, 2)} tidak lebih baik dari GCM mentah ({p(ks_g, 2)})")
     ITEM = {
         "Sinyal": (COL["ok"] if teruskan else COL["warn"], "Searah GCM" if teruskan else "Berbeda dari GCM" if teruskan is False else "Sinyal kecil",
                    f"{MODEL} {p(d_m, 1, True)}% vs GCM {p(d_g, 1, True)}%"),
-        "Sebaran": (COL["ok"] if sebaran_ok else COL["warn"] if LOLOS else COL["info"], "Lolos uji" if sebaran_ok else "Sebagian" if LOLOS else "Belum ada",
-                    "Lebih dekat ke CHIRPS dari GCM mentah; sebaran, bukan bulan tertentu" if sebaran_ok else "Tidak semua uji mengalahkan GCM mentah" if LOLOS else "Hasil uji belum diekspor"),
+        "Sebaran": sebaran,
         "SPI": (COL["ok"] if SPI_VALID else COL["bad"], "Lolos uji" if SPI_VALID else "Belum lolos", "Distribusi cocok" if SPI_VALID else "Baca sebagai indikasi"),
         "Waktu": (COL["warn"], "Terbatas", "Urutan bulan ikut GCM; baca frekuensi, bukan bulan tertentu"),
         "Cakupan": (COL["info"], "Satu lintasan", "1 GCM · SSP370 · 1 anggota, tanpa rentang ketidakpastian"),

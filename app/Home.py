@@ -192,7 +192,9 @@ _CSS = """
 .stApp [class*="st-key-head_"] button[aria-checked="true"], .stApp [class*="st-key-head_"] button[aria-pressed="true"], .stApp [class*="st-key-head_"] button[data-testid="stBaseButton-segmented_controlActive"] {background:§BLUE !important; border-color:§BLUE !important;}
 /* baris info satu baris; teks lengkap ada di tooltip */
 .stApp [class*="st-key-card_"] .ins {height:var(--IN); line-height:var(--IN); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; padding:0 12px;}
-.stApp .sumw {height:58px; padding:6px 12px 0;}
+/* ringkasan peta: kolom di samping peta */
+.stApp .sumw {display:flex; flex-direction:column; justify-content:center; gap:8px; height:calc(var(--R1) - var(--HD) - 2px); padding:0 10px 0 0; box-sizing:border-box;}
+.stApp .sumw .sum .l {font-size:10px;} .stApp .sumw .sum .v {font-size:12.5px;}
 .stApp [data-testid="stPlotlyChart"] {padding:0 4px; box-sizing:border-box;}
 /* tinggi grafik = tinggi kartu - kepala - baris info - border */
 §CHARTS
@@ -216,7 +218,7 @@ def _tinggi(key, expr):
     return f".stApp .st-key-{key} {{flex:0 0 auto !important;}} {sel} {{height:{expr} !important;}}\n"
 
 
-_CHARTS = (_tinggi("peta3", "calc(var(--R1) - var(--HD) - 58px - 2px)")
+_CHARTS = (_tinggi("peta3", "calc(var(--R1) - var(--HD) - 2px)")
            + "".join(_tinggi(k, "calc(var(--R1) - var(--HD) - var(--IN) - 2px)") for k in ("c3_prof", "c3_kering"))
            + "".join(_tinggi(k, "calc(var(--R2) - var(--HD) - var(--IN) - 2px)") for k in ("c3_kab", "c3_val")))
 for _k, _v in {"§INK2": INK2, "§INK": INK, "§NAVY": NAVY, "§BLUE": BLUE, "§DRY": DRY, "§CHARTS": _CHARTS}.items():
@@ -515,6 +517,7 @@ with c1.container(key="card_map"):
             th = h3.selectbox("Tahun", list(range(A_W, B_W + 1)), key=f"s3_th_{WIN}", label_visibility="collapsed")
             bl = h4.selectbox("Bulan", list(range(1, 13)), format_func=lambda m: BULAN[m - 1], key="s3_bl", label_visibility="collapsed")
     try:
+        mp, sp = st.columns([3.4, 1], gap="small")                                                 # peta | ringkasan di samping
         bar_tick = {}
         if mode == "Satu bulan":
             z = D[f"spi{K}_{SER}"][(th - 1981) * 12 + (bl - 1)].astype("float32")
@@ -537,13 +540,12 @@ with c1.container(key="card_map"):
                                                tickfont=dict(size=10, color=INK2), **bar_tick)))
         fig.add_trace(go.Scatter(x=bx, y=by, mode="lines", line=dict(color="#555", width=1), hoverinfo="skip", showlegend=False))
         style_fig(fig, legend=False)
-        fig.update_layout(margin=dict(l=0, r=0, t=8, b=8), hovermode="closest", dragmode="pan", uirevision=f"{WIL}|{K}",
-                          modebar=dict(orientation="v", bgcolor="rgba(255,255,255,.8)", color=INK2, activecolor=NAVY))
+        fig.update_layout(margin=dict(l=0, r=0, t=8, b=8), hovermode="closest", dragmode=False, uirevision=f"{WIL}|{K}")
         fig.update_xaxes(visible=False, constrain="domain")
         fig.update_yaxes(visible=False, scaleanchor="x", scaleratio=1, constrain="domain")
-        st.plotly_chart(fig, key="peta3", width="stretch", theme=None,
-                        config=dict(displaylogo=False, displayModeBar=True, scrollZoom=True,
-                                    modeBarButtonsToRemove=["select2d", "lasso2d", "autoScale2d", "zoom2d"]))
+        with mp:
+            st.plotly_chart(fig, key="peta3", width="stretch", theme=None,
+                            config=dict(displaylogo=False, displayModeBar=False, scrollZoom=False, doubleClick=False))
         zc = np.asarray(z, float)[CELLS]
         okc = np.isfinite(zc)
         if okc.any():
@@ -554,9 +556,10 @@ with c1.container(key="card_map"):
                   ("Wilayah", esc(NAMA_WIL), f"{len(CELLS)} sel")]
         else:
             sm = [("Wilayah", esc(NAMA_WIL), f"{len(CELLS)} sel")] * 4
-        st.markdown('<div class="sumw">' + "".join(
-            f'<div class="sum"><div class="l">{l}</div><div class="v" title="{esc(re.sub("<[^>]+>", "", v))} · {esc(t)}">{v}</div><div class="s">{esc(t)}</div></div>'
-            for l, v, t in sm) + "</div>", unsafe_allow_html=True)
+        with sp:
+            st.markdown('<div class="sumw">' + "".join(
+                f'<div class="sum"><div class="l">{l}</div><div class="v" title="{esc(re.sub("<[^>]+>", "", v))} · {esc(t)}">{v}</div><div class="s">{esc(t)}</div></div>'
+                for l, v, t in sm) + "</div>", unsafe_allow_html=True)
     except Exception as e:
         galat("peta", e)
 

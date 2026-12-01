@@ -158,9 +158,9 @@ def tip(txt, key):
 # ------------------------------------------------------------------ gaya khusus halaman ini (tema dasar ada di tema.py)
 _CSS = """
 <style>
-/* Satu layar: tinggi area kartu = var(--M) dari tema.py. Baris 1 = 58% (--R1), baris 2 = sisanya (--R2). Semua selector dibatasi ke .stApp. */
+/* Satu layar: tinggi area kartu = var(--M) dari tema.py. Baris 1 = 62% (--R1), baris 2 = sisanya (--R2). Semua selector dibatasi ke .stApp. */
 .stApp {--M:max(380px, calc(100vh - var(--hdr) - var(--flt) - var(--kpi) - var(--ftr) - 5*var(--gap) - 8px));
-  --R1:calc((var(--M) - var(--gap)) * .58); --R2:calc(var(--M) - var(--gap) - var(--R1)); --HD:30px; --IN:20px;}
+  --R1:calc((var(--M) - var(--gap)) * .62); --R2:calc(var(--M) - var(--gap) - var(--R1)); --HD:30px; --IN:20px;}
 .stApp .st-key-filt [data-testid="stColumn"]:nth-child(-n+4) {padding-top:0 !important;}
 .stApp .st-key-filt [data-testid="stColumn"]:nth-child(n+5) {padding-top:16px !important;}
 @media (min-width:1201px) {.stApp .kpis {grid-template-columns:repeat(4,1fr);}}
@@ -492,7 +492,7 @@ st.markdown(
 
 # ------------------------------------------------------------------ tata letak satu layar: 2 baris x 3 kartu
 # Baris 1: peta SPI | SPI dari waktu ke waktu | frekuensi bulan kering.  Baris 2: per kab/kota | validasi model | tingkat keyakinan.
-WC = [1.15, 1.25, 1.0]
+WC = [1.5, 1.25, .95]
 
 # ======================= BARIS 1 =======================
 c1, c2, c3 = st.columns(WC, gap="small")

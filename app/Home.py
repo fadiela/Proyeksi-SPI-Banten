@@ -537,10 +537,13 @@ with c1.container(key="card_map"):
                                                tickfont=dict(size=10, color=INK2), **bar_tick)))
         fig.add_trace(go.Scatter(x=bx, y=by, mode="lines", line=dict(color="#555", width=1), hoverinfo="skip", showlegend=False))
         style_fig(fig, legend=False)
-        fig.update_layout(margin=dict(l=0, r=0, t=8, b=8), hovermode="closest", dragmode=False)
-        fig.update_xaxes(visible=False, constrain="domain", fixedrange=True)
-        fig.update_yaxes(visible=False, scaleanchor="x", scaleratio=1, constrain="domain", fixedrange=True)
-        st.plotly_chart(fig, key="peta3", **PLOT)
+        fig.update_layout(margin=dict(l=0, r=0, t=8, b=8), hovermode="closest", dragmode="pan", uirevision=f"{WIL}|{K}",
+                          modebar=dict(orientation="v", bgcolor="rgba(255,255,255,.8)", color=INK2, activecolor=NAVY))
+        fig.update_xaxes(visible=False, constrain="domain")
+        fig.update_yaxes(visible=False, scaleanchor="x", scaleratio=1, constrain="domain")
+        st.plotly_chart(fig, key="peta3", width="stretch", theme=None,
+                        config=dict(displaylogo=False, displayModeBar=True, scrollZoom=True,
+                                    modeBarButtonsToRemove=["select2d", "lasso2d", "autoScale2d", "zoom2d"]))
         zc = np.asarray(z, float)[CELLS]
         okc = np.isfinite(zc)
         if okc.any():

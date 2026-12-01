@@ -170,8 +170,8 @@ _CSS = """
 .stApp [class*="st-key-card_"], .stApp [class*="st-key-head_"] {flex:0 0 auto !important;}
 .stApp [class*="st-key-card_"] > *, .stApp [class*="st-key-head_"] > * {flex-shrink:0 !important;}
 .stApp [class*="st-key-card_"] {background:#fff; border:1px solid #dde4ec; border-radius:10px; box-shadow:0 1px 2px rgba(11,42,74,.06); overflow:hidden; gap:0 !important; padding:0 !important; box-sizing:border-box;}
-.stApp .st-key-card_map, .stApp .st-key-card_kab, .stApp .st-key-card_kering {height:var(--R1);}
-.stApp .st-key-card_prof, .stApp .st-key-card_val, .stApp .st-key-card_yakin {height:var(--R2);}
+.stApp .st-key-card_map, .stApp .st-key-card_prof, .stApp .st-key-card_kering {height:var(--R1);}
+.stApp .st-key-card_kab, .stApp .st-key-card_val, .stApp .st-key-card_yakin {height:var(--R2);}
 .stApp [class*="st-key-head_"] {height:var(--HD); padding:0 !important; overflow:hidden;}
 .stApp [class*="st-key-head_"] [data-testid="stHorizontalBlock"] {align-items:center; padding-right:8px; flex-wrap:nowrap;}
 .stApp [class*="st-key-head_"] [data-testid="stHorizontalBlock"] > div:last-child {display:flex; justify-content:flex-end;}
@@ -179,7 +179,12 @@ _CSS = """
 .stApp [class*="st-key-head_"] .ct {padding-top:7px; height:var(--HD);}
 .stApp .st-key-head_map [data-testid="stHorizontalBlock"] > div:last-child > div {width:100% !important;}
 .stApp .st-key-head_map [data-testid="stColumn"] {min-width:0 !important;}
-.stApp .st-key-head_map [data-baseweb="select"] > div {min-height:24px !important; height:24px !important;}
+.stApp .st-key-head_map [data-testid="stSelectbox"] {margin:0 !important; padding:0 !important;}
+.stApp .st-key-head_map [data-testid="stSelectbox"] [data-testid="stWidgetLabel"] {display:none !important;}
+.stApp .st-key-head_map [data-baseweb="select"] {min-height:24px !important; height:24px !important;}
+.stApp .st-key-head_map [data-baseweb="select"] > div {min-height:24px !important; height:24px !important; border-radius:6px !important;}
+.stApp .st-key-head_map [data-baseweb="select"] > div > div {padding-top:0 !important; padding-bottom:0 !important; line-height:22px !important;}
+.stApp .st-key-head_map [data-baseweb="select"] svg {width:14px !important; height:14px !important;}
 .stApp .st-key-head_map [data-baseweb="select"] * {font-size:11px !important;}
 /* kontrol segmen: navy, aktif biru (sama dengan halaman 1 dan 2) */
 .stApp [class*="st-key-head_"] [data-testid="stButtonGroup"] button, .stApp [class*="st-key-head_"] [data-baseweb="button-group"] button {min-height:22px !important; height:24px !important; padding:0 8px !important; background:§NAVY !important; border:1px solid §NAVY !important;}
@@ -212,8 +217,8 @@ def _tinggi(key, expr):
 
 
 _CHARTS = (_tinggi("peta3", "calc(var(--R1) - var(--HD) - 58px - 2px)")
-           + "".join(_tinggi(k, "calc(var(--R1) - var(--HD) - var(--IN) - 2px)") for k in ("c3_kab", "c3_kering"))
-           + "".join(_tinggi(k, "calc(var(--R2) - var(--HD) - var(--IN) - 2px)") for k in ("c3_prof", "c3_val")))
+           + "".join(_tinggi(k, "calc(var(--R1) - var(--HD) - var(--IN) - 2px)") for k in ("c3_prof", "c3_kering"))
+           + "".join(_tinggi(k, "calc(var(--R2) - var(--HD) - var(--IN) - 2px)") for k in ("c3_kab", "c3_val")))
 for _k, _v in {"§INK2": INK2, "§INK": INK, "§NAVY": NAVY, "§BLUE": BLUE, "§DRY": DRY, "§CHARTS": _CHARTS}.items():
     _CSS = _CSS.replace(_k, _v)
 st.markdown(_CSS, unsafe_allow_html=True)
@@ -552,30 +557,40 @@ with c1.container(key="card_map"):
     except Exception as e:
         galat("peta", e)
 
-with c2.container(key="card_kab"):
-    with st.container(key="head_kab"):
-        st.markdown(ct("SPI per kab/kota", f"SPI-{K} · {W}"), unsafe_allow_html=True)
+with c2.container(key="card_prof"):
+    with st.container(key="head_prof"):
+        st.markdown(ct("SPI dari waktu ke waktu", f"SPI-{K} · rata-rata {NAMA_WIL}" + ("" if SPI_VALID else " · indikasi")), unsafe_allow_html=True)
+    ins(f'SPI-{K} {W}: <b>{p(s1, 2, True)}</b> ({kat(s1)}) · bulan kering {p(f0, 0)}% → <b>{p(f1, 0)}%</b> ({p(df_, 0, True)} pp)', title=BANNER)
     try:
-        t = (pd.DataFrame({"kab": KAB, "s": S_CELL, "d": KM[:, J_W] - KM[:, 0]}).groupby("kab")
-             .agg(s=("s", "mean"), d=("d", "mean"), n=("s", "size")).sort_values("s"))
-        ins(f'Terkering <b>{esc(t.index[0])}</b> ({p(t["s"].iloc[0], 2, True)}) · terbasah <b>{esc(t.index[-1])}</b> ({p(t["s"].iloc[-1], 2, True)})')
-        lemah, pil = (t["n"] < 10).to_numpy(), (t.index == WIL)
-        mm = max(0.6, float(t["s"].abs().max()))                                                    # warna batang memakai skala yang sama dengan peta
-        warna = [COL["info"] if l else sample_colorscale(SPI_SCALE, [float(np.clip(0.5 + v / (2 * mm), 0, 1))])[0] for l, v in zip(lemah, t["s"])]
-        fig = go.Figure(go.Bar(
-            x=t["s"], y=[f"{k}{'*' if l else ''}" for k, l in zip(t.index, lemah)], orientation="h",
-            marker=dict(color=warna, line=dict(color=[INK if s else "rgba(16,36,59,.25)" for s in pil], width=[2 if s else 0.8 for s in pil])),
-            text=[p(v, 2, True) for v in t["s"]], textposition="outside", cliponaxis=False, textfont=dict(size=10.5, color=INK),
-            customdata=t["d"], hovertemplate="%{y}: SPI %{x:+.2f}<br>bulan kering %{customdata:+.1f} pp<extra></extra>"))
-        fig.add_vline(x=0, line_color=ZERO, line_width=1)
-        lim = max(0.3, float(t["s"].abs().max()))
-        style_fig(fig, legend=False)
-        fig.update_layout(bargap=0.25, hovermode="closest", margin=dict(l=8, r=36, t=4, b=4))
-        fig.update_xaxes(range=[-lim * 1.5, lim * 1.5], title=dict(text="SPI rata-rata (0 = acuan 1981–2014)", font=dict(size=10, color=INK2)))
-        fig.update_yaxes(tickfont=dict(size=10.5, color=INK))
-        st.plotly_chart(fig, key="c3_kab", **PLOT)
+        s_m = spi_tahunan(SER, YR_M, CELLS, K)
+        if s_m is None or s_m.dropna().empty:
+            raise ValueError(f"deret spi{K} tidak ditemukan di data.npz")
+        garis = {"CHIRPS": (spi_tahunan("chirps", YR_C, CELLS, K), COL["chirps"]), f"{MODEL} (5 th)": (s_m, COL["model"]),
+                 "GCM mentah": (spi_tahunan("gcm", 1981 + np.arange(D[f"spi{K}_gcm"].shape[0]) // 12, CELLS, K) if f"spi{K}_gcm" in D else None, COL["gcm"])}
+        fig = go.Figure()
+        fig.add_vrect(x0=2025.5, x1=2100.5, fillcolor=TEAL, opacity=0.07, line_width=0)           # periode proyeksi
+        fig.add_hline(y=-1, line_dash="dash", line_color=DRY, line_width=1)                       # ambang bulan kering
+        fig.add_hline(y=0, line_color=ZERO, line_width=1)
+        fig.add_trace(go.Bar(x=s_m.index, y=s_m.values, name="Tahunan", showlegend=False,
+                             marker_color=["rgba(232,113,10,.55)" if v < 0 else "rgba(31,111,181,.55)" for v in s_m.values],
+                             hovertemplate="%{x}: %{y:+.2f}<extra>SPI tahunan</extra>"))
+        for nm, (s, c) in garis.items():
+            if s is None or s.dropna().empty:
+                continue
+            sm_ = s.rolling(5, center=True, min_periods=3).mean()
+            fig.add_trace(go.Scatter(x=sm_.index, y=sm_.values, mode="lines", name=nm, line=dict(color=c, width=2.2),
+                                     hovertemplate="%{x}: %{y:+.2f}<extra>" + nm + "</extra>"))
+        fig.add_annotation(x=1981, y=-1, text="ambang bulan kering −1", showarrow=False, xanchor="left", yanchor="top", font=dict(size=10, color=DRY))
+        fig.add_annotation(x=2027, xref="x", y=1.0, yref="paper", text="proyeksi →", showarrow=False, xanchor="left", yanchor="top", yshift=-2, font=dict(size=10, color=TEAL))
+        lo_, hi_ = float(s_m.min()), float(s_m.max())
+        style_fig(fig)
+        fig.update_layout(bargap=0.15, hovermode="x unified", margin=dict(t=32),
+                          legend=dict(y=1.0, yanchor="bottom", font=dict(size=10.5), tracegroupgap=0))
+        fig.update_yaxes(title=dict(text="SPI", font=dict(size=10, color=INK2)), range=[min(-1.3, lo_ - 0.1), max(0.8, hi_ + 0.1)])
+        fig.update_xaxes(range=[1980, 2101])
+        st.plotly_chart(fig, key="c3_prof", **PLOT)
     except Exception as e:
-        galat("kab/kota", e)
+        galat("SPI", e)
 
 with c3.container(key="card_kering"):
     with st.container(key="head_kering"):
@@ -616,39 +631,30 @@ with c3.container(key="card_kering"):
 # ======================= BARIS 2 =======================
 c4, c5, c6 = st.columns(WC, gap="small")
 
-with c4.container(key="card_prof"):
-    with st.container(key="head_prof"):
-        st.markdown(ct("SPI dari waktu ke waktu", f"SPI-{K} · rata-rata {NAMA_WIL}" + ("" if SPI_VALID else " · indikasi")), unsafe_allow_html=True)
-    ins(f'SPI-{K} {W}: <b>{p(s1, 2, True)}</b> ({kat(s1)}) · bulan kering {p(f0, 0)}% → <b>{p(f1, 0)}%</b> ({p(df_, 0, True)} pp)', title=BANNER)
+with c4.container(key="card_kab"):
+    with st.container(key="head_kab"):
+        st.markdown(ct("SPI per kab/kota", f"SPI-{K} · {W}"), unsafe_allow_html=True)
     try:
-        s_m = spi_tahunan(SER, YR_M, CELLS, K)
-        if s_m is None or s_m.dropna().empty:
-            raise ValueError(f"deret spi{K} tidak ditemukan di data.npz")
-        garis = {"CHIRPS": (spi_tahunan("chirps", YR_C, CELLS, K), COL["chirps"]), f"{MODEL} (halus 5 th)": (s_m, COL["model"]),
-                 "GCM mentah": (spi_tahunan("gcm", 1981 + np.arange(D[f"spi{K}_gcm"].shape[0]) // 12, CELLS, K) if f"spi{K}_gcm" in D else None, COL["gcm"])}
-        fig = go.Figure()
-        fig.add_vrect(x0=2025.5, x1=2100.5, fillcolor=TEAL, opacity=0.07, line_width=0)           # periode proyeksi
-        fig.add_hline(y=-1, line_dash="dash", line_color=DRY, line_width=1)                       # ambang bulan kering
-        fig.add_hline(y=0, line_color=ZERO, line_width=1)
-        fig.add_trace(go.Bar(x=s_m.index, y=s_m.values, name="Tahunan", showlegend=False,
-                             marker_color=["rgba(232,113,10,.55)" if v < 0 else "rgba(31,111,181,.55)" for v in s_m.values],
-                             hovertemplate="%{x}: %{y:+.2f}<extra>SPI tahunan</extra>"))
-        for nm, (s, c) in garis.items():
-            if s is None or s.dropna().empty:
-                continue
-            sm_ = s.rolling(5, center=True, min_periods=3).mean()
-            fig.add_trace(go.Scatter(x=sm_.index, y=sm_.values, mode="lines", name=nm, line=dict(color=c, width=2.2),
-                                     hovertemplate="%{x}: %{y:+.2f}<extra>" + nm + "</extra>"))
-        fig.add_annotation(x=1981, y=-1, text="ambang bulan kering −1", showarrow=False, xanchor="left", yanchor="top", font=dict(size=10, color=DRY))
-        fig.add_annotation(x=2027, xref="x", y=1.0, yref="paper", text="proyeksi →", showarrow=False, xanchor="left", yanchor="top", font=dict(size=10, color=TEAL))
-        lo_, hi_ = float(s_m.min()), float(s_m.max())
-        style_fig(fig)
-        fig.update_layout(bargap=0.15, hovermode="x unified")
-        fig.update_yaxes(title=dict(text="SPI", font=dict(size=10, color=INK2)), range=[min(-1.3, lo_ - 0.1), max(0.8, hi_ + 0.1)])
-        fig.update_xaxes(range=[1980, 2101])
-        st.plotly_chart(fig, key="c3_prof", **PLOT)
+        t = (pd.DataFrame({"kab": KAB, "s": S_CELL, "d": KM[:, J_W] - KM[:, 0]}).groupby("kab")
+             .agg(s=("s", "mean"), d=("d", "mean"), n=("s", "size")).sort_values("s"))
+        ins(f'Terkering <b>{esc(t.index[0])}</b> ({p(t["s"].iloc[0], 2, True)}) · terbasah <b>{esc(t.index[-1])}</b> ({p(t["s"].iloc[-1], 2, True)})')
+        lemah, pil = (t["n"] < 10).to_numpy(), (t.index == WIL)
+        mm = max(0.6, float(t["s"].abs().max()))                                                    # warna batang memakai skala yang sama dengan peta
+        warna = [COL["info"] if l else sample_colorscale(SPI_SCALE, [float(np.clip(0.5 + v / (2 * mm), 0, 1))])[0] for l, v in zip(lemah, t["s"])]
+        fig = go.Figure(go.Bar(
+            x=t["s"], y=[f"{k}{'*' if l else ''}" for k, l in zip(t.index, lemah)], orientation="h",
+            marker=dict(color=warna, line=dict(color=[INK if s else "rgba(16,36,59,.25)" for s in pil], width=[2 if s else 0.8 for s in pil])),
+            text=[p(v, 2, True) for v in t["s"]], textposition="outside", cliponaxis=False, textfont=dict(size=10.5, color=INK),
+            customdata=t["d"], hovertemplate="%{y}: SPI %{x:+.2f}<br>bulan kering %{customdata:+.1f} pp<extra></extra>"))
+        fig.add_vline(x=0, line_color=ZERO, line_width=1)
+        lim = max(0.3, float(t["s"].abs().max()))
+        style_fig(fig, legend=False)
+        fig.update_layout(bargap=0.25, hovermode="closest", margin=dict(l=8, r=36, t=4, b=4))
+        fig.update_xaxes(range=[-lim * 1.5, lim * 1.5], title=dict(text="SPI rata-rata (0 = acuan 1981–2014)", font=dict(size=10, color=INK2)))
+        fig.update_yaxes(tickfont=dict(size=10.5, color=INK))
+        st.plotly_chart(fig, key="c3_kab", **PLOT)
     except Exception as e:
-        galat("SPI", e)
+        galat("kab/kota", e)
 
 with c5.container(key="card_val"):
     with st.container(key="head_val"):

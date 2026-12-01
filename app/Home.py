@@ -191,14 +191,14 @@ _CSS = """
 .stApp [data-testid="stPlotlyChart"] {padding:0 4px; box-sizing:border-box;}
 /* tinggi grafik = tinggi kartu - kepala - baris info - border */
 §CHARTS
-/* tingkat keyakinan */
-.stApp .kylist {height:calc(var(--R2) - var(--HD) - 2px); overflow-y:auto; padding:2px 0 4px;}
-.stApp .ky {display:flex; gap:9px; padding:3px 12px; align-items:flex-start;}
-.stApp .ky > div {min-width:0; flex:1;}
-.stApp .ky i {display:inline-block; width:9px; height:9px; border-radius:50%; margin-top:5px; flex:none;}
-.stApp .ky b {display:block; font-size:11.5px; color:§INK; line-height:1.3;}
-.stApp .ky b em {font-style:normal; font-weight:600; margin-left:6px;}
-.stApp .ky span {display:block; font-size:10.5px; color:§INK2; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; line-height:1.3;}
+/* tingkat keyakinan: tabel ringkas (aspek, status, angka) */
+.stApp .kyw {height:calc(var(--R2) - var(--HD) - 2px); overflow-y:auto; padding:2px 10px 4px;}
+.stApp table.kyt {width:100%; border-collapse:collapse; font-size:11.5px;}
+.stApp table.kyt td {padding:5px 4px; border-bottom:1px solid #eef2f7; white-space:nowrap;}
+.stApp table.kyt tr:last-child td {border-bottom:0;}
+.stApp table.kyt td:first-child {font-weight:600; color:§INK;}
+.stApp table.kyt td:last-child {text-align:right; color:§INK2; font-variant-numeric:tabular-nums;}
+.stApp .kp {display:inline-block; font-size:10.5px; font-weight:700; padding:0 8px; border-radius:9px; line-height:17px;}
 @media (max-width:1200px) {.stApp {--R1:400px; --R2:300px;}}
 </style>
 """
@@ -211,7 +211,7 @@ def _tinggi(key, expr):
     return f".stApp .st-key-{key} {{flex:0 0 auto !important;}} {sel} {{height:{expr} !important;}}\n"
 
 
-_CHARTS = (_tinggi("peta3", "calc(var(--R1) - var(--HD) - 58px - 2px)")
+_CHARTS = (_tinggi("peta3", "calc(var(--R1) - var(--HD) - var(--IN) - 58px - 2px)")
            + "".join(_tinggi(k, "calc(var(--R1) - var(--HD) - var(--IN) - 2px)") for k in ("c3_prof", "c3_kering"))
            + "".join(_tinggi(k, "calc(var(--R2) - var(--HD) - var(--IN) - 2px)") for k in ("c3_kab", "c3_val")))
 for _k, _v in {"§INK2": INK2, "§INK": INK, "§NAVY": NAVY, "§BLUE": BLUE, "§DRY": DRY, "§CHARTS": _CHARTS}.items():
@@ -501,14 +501,15 @@ with c1.container(key="card_map"):
     mode = SS.get("s3_mode") or "Rata-rata"
     with st.container(key="head_map"):
         if mode == "Satu bulan":
-            h1, h2, h3, h4 = st.columns([1.0, 1.25, .75, .7], vertical_alignment="center")
+            h1, h2, h3, h4 = st.columns([.8, 1.4, .8, .8], vertical_alignment="center")
         else:
             h1, h2 = st.columns([1.3, 1.3], vertical_alignment="center")
-        h1.markdown(ct(f"Peta SPI-{K}", "0,05° · " + (f"{W}" if mode == "Rata-rata" else "satu bulan")), unsafe_allow_html=True)
+        h1.markdown(ct(f"Peta SPI-{K}"), unsafe_allow_html=True)
         h2.segmented_control("Mode peta", ["Rata-rata", "Satu bulan"], key="s3_mode", label_visibility="collapsed")
         if mode == "Satu bulan":
             th = h3.selectbox("Tahun", list(range(A_W, B_W + 1)), key=f"s3_th_{WIN}", label_visibility="collapsed")
             bl = h4.selectbox("Bulan", list(range(1, 13)), format_func=lambda m: BULAN[m - 1], key="s3_bl", label_visibility="collapsed")
+    ins(f"Rata-rata {W} · 0,05° · skala menyesuaikan" if mode == "Rata-rata" else f"{BULAN[bl - 1]} {th} · contoh iklim · skala tetap ±2,5")
     try:
         bar_tick = {}
         if mode == "Satu bulan":
@@ -528,11 +529,11 @@ with c1.container(key="card_map"):
             fig.add_trace(go.Heatmap(x=lo, y=la, z=Zb, colorscale=[[0, "#e3e7eb"], [1, "#e3e7eb"]], showscale=False, hoverinfo="skip"))
         fig.add_trace(go.Heatmap(x=lo, y=la, z=Z, text=T, colorscale=SPI_SCALE, zmin=zmin, zmax=zmax, xgap=1, ygap=1,
                                  hovertemplate="%{text}<br>SPI %{z:+.2f}<extra></extra>",
-                                 colorbar=dict(title=dict(text="SPI", side="top", font=dict(size=10, color=INK2)), thickness=10, len=0.95, x=1.0,
+                                 colorbar=dict(title=dict(text="SPI", side="top", font=dict(size=10, color=INK2)), thickness=10, len=0.8, x=1.0, y=0.5, yanchor="middle",
                                                tickfont=dict(size=10, color=INK2), **bar_tick)))
         fig.add_trace(go.Scatter(x=bx, y=by, mode="lines", line=dict(color="#555", width=1), hoverinfo="skip", showlegend=False))
         style_fig(fig, legend=False)
-        fig.update_layout(margin=dict(l=0, r=0, t=2, b=0), hovermode="closest", dragmode=False)
+        fig.update_layout(margin=dict(l=0, r=0, t=8, b=8), hovermode="closest", dragmode=False)
         fig.update_xaxes(visible=False, constrain="domain", fixedrange=True)
         fig.update_yaxes(visible=False, scaleanchor="x", scaleratio=1, constrain="domain", fixedrange=True)
         st.plotly_chart(fig, key="peta3", **PLOT)
@@ -682,24 +683,29 @@ with c6.container(key="card_yakin"):
     with st.container(key="head_yakin"):
         st.markdown(ct("Tingkat keyakinan", "baca hasil dengan hati-hati"), unsafe_allow_html=True)
     if ks_m is None:
-        sebaran = (COL["info"], "Belum ada", "Hasil uji belum diekspor")
+        sebaran = (COL["info"], "Belum ada", "uji belum diekspor", "Hasil uji belum diekspor")
     elif ks_m < ks_1:
-        sebaran = (COL["ok"], "Lebih baik dari klimatologi", f"KS D {p(ks_m, 2)} vs klimatologi {p(ks_1, 2)}")
+        sebaran = (COL["ok"], "Lolos", f"KS D {p(ks_m, 2)} < {p(ks_1, 2)}", "Lebih baik dari klimatologi")
     elif ks_m < ks_g:
-        sebaran = (COL["warn"], "Lebih baik dari GCM mentah", f"Belum melampaui klimatologi (KS D {p(ks_m, 2)} vs {p(ks_1, 2)})")
+        sebaran = (COL["warn"], "Sebagian", f"KS D {p(ks_m, 2)} vs {p(ks_1, 2)}", "Lebih baik dari GCM mentah, belum melampaui klimatologi")
     else:
-        sebaran = (COL["bad"], "Belum lolos", f"KS D {p(ks_m, 2)} tidak lebih baik dari GCM mentah ({p(ks_g, 2)})")
+        sebaran = (COL["bad"], "Belum lolos", f"KS D {p(ks_m, 2)} vs {p(ks_g, 2)}", "Tidak lebih baik dari GCM mentah")
     ITEM = {
-        "Sinyal": (COL["ok"] if teruskan else COL["warn"], "Searah GCM" if teruskan else "Berbeda dari GCM" if teruskan is False else "Sinyal kecil",
-                   f"{MODEL} {p(d_m, 1, True)}% vs GCM {p(d_g, 1, True)}%"),
+        "Sinyal": (COL["ok"] if teruskan else COL["warn"], "Searah" if teruskan else "Berbeda" if teruskan is False else "Kecil",
+                   f"{p(d_m, 1, True)}% vs GCM {p(d_g, 1, True)}%", f"Perubahan hujan {MODEL} dibanding GCM mentah"),
         "Sebaran": sebaran,
-        "SPI": (COL["ok"] if SPI_VALID else COL["bad"], "Lolos uji" if SPI_VALID else "Belum lolos", "Distribusi cocok" if SPI_VALID else "Baca sebagai indikasi"),
-        "Waktu": (COL["warn"], "Terbatas", "Urutan bulan ikut GCM: baca frekuensi, bukan bulan tertentu"),
-        "Cakupan": (COL["info"], "Satu lintasan", "1 GCM · SSP370 · 1 anggota, tanpa rentang ketidakpastian"),
+        "SPI": (COL["ok"] if SPI_VALID else COL["bad"], "Lolos" if SPI_VALID else "Belum lolos", "uji distribusi",
+                "Distribusi SPI cocok" if SPI_VALID else "SPI belum lolos uji distribusi: baca sebagai indikasi"),
+        "Waktu": (COL["warn"], "Terbatas", "ikut GCM", "Urutan bulan ikut GCM: baca frekuensi, bukan bulan tertentu"),
+        "Cakupan": (COL["info"], "Terbatas", "1 GCM · SSP370", "1 GCM, 1 skenario, 1 anggota, tanpa rentang ketidakpastian"),
     }
-    st.markdown('<div class="kylist">' + "".join(
-        f'<div class="ky" title="{esc(n + ": " + h + " · " + t_)}"><i style="background:{w}"></i><div><b>{esc(n)}<em style="color:{w}">{esc(h)}</em></b>'
-        f'<span>{esc(t_)}</span></div></div>' for n, (w, h, t_) in ITEM.items()) + "</div>", unsafe_allow_html=True)
+
+    def _tint(h, a=0.14):
+        return "rgba(%d,%d,%d,%s)" % (int(h[1:3], 16), int(h[3:5], 16), int(h[5:7], 16), a)
+
+    st.markdown('<div class="kyw"><table class="kyt">' + "".join(
+        f'<tr title="{esc(n + ": " + d)}"><td>{esc(n)}</td><td><span class="kp" style="color:{w};background:{_tint(w)}">{esc(h)}</span></td><td>{esc(a)}</td></tr>'
+        for n, (w, h, a, d) in ITEM.items()) + "</table></div>", unsafe_allow_html=True)
 
 # ------------------------------------------------------------------ footer
 _full = esc("Downscaling statistik CMCC-ESM2 SSP370 → CHIRPS 0,05° (satu GCM, satu skenario, satu anggota). SPI bulanan: ≤ −2 kering ekstrem · −2 s.d. −1,5 sangat kering · "

@@ -1,39 +1,369 @@
-# Ganti seluruh blok `with b1, st.container(border=True): ... ` (panel "Hujan tahunan")
-# di app_dashboard_spi.py dengan blok di bawah ini. Bagian lain tidak diubah.
+# Dashboard satu halaman: proyeksi kekeringan (SPI) Banten 2026-2100.
+# Membaca hanya folder results/ (tidak ada pelatihan model saat aplikasi berjalan).
+# Metode: downscaling statistik tanpa perfect prognosis (GLM, RF, XGBoost, NN, dan ensemble rata-ratanya), CMCC-ESM2 SSP370 -> CHIRPS 0,05 derajat. Kontrak data: lihat Tahap 14.
+import json
+import re
+from pathlib import Path
 
-def spi_tahunan(seri, yrs):
-    """SPI rata-rata wilayah per tahun (rata-rata antar sel terpilih dan antar bulan). None bila deret tidak ada / tidak cocok."""
-    kunci = f"spi{K}_{seri}"
-    if kunci not in D or D[kunci].shape[1] != N:          # deret GCM mentah bisa berada di grid GCM, bukan 396 sel
-        return None
-    x = pd.DataFrame(D[kunci][:, CELLS].astype("float32")).mean(axis=1)    # rata-rata antar sel; NaN awal (k-1 bulan) diabaikan
-    return x.groupby(np.asarray(yrs)[: len(x)]).mean()
+import numpy as np
+import pandas as pd
+import plotly.graph_objects as go
+import streamlit as st
+from plotly.subplots import make_subplots
+
+st.set_page_config(page_title="Proyeksi Kekeringan Banten", page_icon="🌧️", layout="wide", initial_sidebar_state="collapsed")
+
+ROOT = Path(__file__).resolve().parents[1]
+R = ROOT / "results" if (ROOT / "results").exists() else Path.cwd() / "results"
+REF, UJI = (1981, 2014), (2015, 2025)
+JEND = {"2026-2050": (2026, 2050), "2051-2075": (2051, 2075), "2076-2100": (2076, 2100)}
+RENT = {"1981-2014": REF, "2015-2025": UJI, **JEND}          # urutan kolom tabel bulan kering
+SKALA = {1: "cepat", 3: "musiman", 6: "menengah", 9: "agak panjang", 12: "panjang"}
+# token warna: data (model, GCM, CHIRPS) dan status; semua teks gelap di atas latar terang (kontras >= 4,5:1)
+COL = {"chirps": "#1E3A5F", "model": "#0F766E", "gcm": "#D9480F", "ok": "#15803D", "warn": "#B45309", "bad": "#B91C1C", "info": "#64748B", "abu": "#CBD5E1", "ink": "#12263F"}
+NORMAL_KERING = 15.87      # P(Z <= -1) x 100: porsi bulan kering bila iklim tidak berubah
+H1, H2 = 200, 196          # tinggi grafik baris 1 dan 2 (px)
+FONT = "Fira Sans, Segoe UI, sans-serif"
+CFG = {"displayModeBar": False, "responsive": True}
+VER = tuple(int(x) for x in re.findall(r"\d+", st.__version__)[:2])
+
+st.markdown("""
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Fira+Sans:wght@400;500;600;700;800&display=swap');
+html, body, .stApp, .stApp button, .stApp input, .stApp p {font-family: 'Fira Sans', 'Segoe UI', sans-serif;}
+.stApp {background: #F3F6FA;}
+.block-container {padding: 0.6rem 1.2rem 0.2rem 1.2rem; max-width: 100%;}
+header[data-testid="stHeader"] {height: 0; visibility: hidden;}
+footer {visibility: hidden;}
+div[data-testid="stVerticalBlock"] {gap: 0.5rem;}
+div[data-testid="stMarkdownContainer"] {margin-bottom: 0 !important;}              /* margin negatif bawaan Streamlit membuat blok HTML saling menimpa */
+div[data-testid="stVerticalBlockBorderWrapper"] {padding: 0.45rem 0.7rem 0.15rem 0.7rem; border-radius: 14px; background: #fff; border: 1px solid #DCE4EE; box-shadow: 0 1px 3px rgba(18,38,63,.06);}
+[data-testid="stWidgetLabel"] p {font-size: 10.5px; font-weight: 700; color: #475569; text-transform: uppercase; letter-spacing: .05em; margin: 0;}
+[data-testid="stWidgetLabel"] {min-height: 0; margin-bottom: 2px;}
+div[data-baseweb="select"] > div {min-height: 34px; border-radius: 10px; cursor: pointer; font-size: 13.5px;}
+.judul {font-size: 22px; font-weight: 800; line-height: 1.15; color: #12263F; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;}
+.sub {font-size: 12px; color: #475569; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;}
+.banner {background: #fff; border: 1px solid #DCE4EE; border-left: 5px solid #0F766E; border-radius: 12px; padding: 6px 12px; font-size: 13.2px; line-height: 1.35; color: #12263F;}
+.kpi {background: #fff; border: 1px solid #DCE4EE; border-radius: 12px; padding: 5px 12px; height: 66px; box-shadow: 0 1px 3px rgba(18,38,63,.06); transition: box-shadow .2s;}
+.kpi:hover {box-shadow: 0 3px 10px rgba(18,38,63,.12);}
+.kpi .l {font-size: 11px; color: #475569; font-weight: 500;} .kpi .v {font-size: 20px; font-weight: 800; line-height: 1.2; color: #12263F; white-space: nowrap;} .kpi .s {font-size: 11px; color: #475569; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;}
+.ph {display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 0 0 2px 0;}
+.tt {font-size: 14px; font-weight: 700; color: #12263F; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;}
+.chip {font-size: 10.5px; font-weight: 600; color: #334155; background: #EEF2F7; border-radius: 999px; padding: 1px 8px; white-space: nowrap; flex-shrink: 0;}
+.meter {display: flex; gap: 4px; margin: 2px 0 6px 0;} .meter span {flex: 1; height: 7px; border-radius: 4px;}
+.dt {border-left: 4px solid #64748B; background: #F8FAFC; border-radius: 8px; padding: 6px 10px; margin-top: 4px; line-height: 1.3;}
+.dt b {display: block; font-size: 13.5px; color: #12263F;} .dt span {font-size: 12px; color: #475569;}
+.foot {font-size: 11px; color: #475569; text-align: center;}
+div[data-testid="stButtonGroup"] button {cursor: pointer; transition: background .15s, border-color .15s; font-size: 12.5px;}
+</style>
+""", unsafe_allow_html=True)
 
 
-with b1, st.container(border=True):
-    judul("Nilai SPI", f"SPI-{K} · rata-rata wilayah" + ("" if SPI_VALID else " · indikasi"))
+# ---------------------------------------------------------------- data
+def _csv(path, **kw):
     try:
-        seri_spi = {"CHIRPS": (spi_tahunan("chirps", YR_C), COL["chirps"]),
-                    MODEL: (spi_tahunan(SER, YR_M), COL["model"]),
-                    "GCM mentah": (spi_tahunan("gcm", 1981 + np.arange(D["spi%d_gcm" % K].shape[0]) // 12) if f"spi{K}_gcm" in D else None, COL["gcm"])}
+        return pd.read_csv(path, **kw)
+    except Exception:
+        return None
+
+
+@st.cache_data(show_spinner=False)
+def muat():
+    d = np.load(R / "data.npz", allow_pickle=False)
+    D = {k: d[k] for k in d.files}
+    S = json.loads((R / "summary.json").read_text(encoding="utf-8"))
+    try:
+        gj = json.loads((R / "batas.geojson").read_text(encoding="utf-8"))
+    except Exception:
+        gj = None
+    return D, S, gj, _csv(R / "t12" / "perubahan_kekeringan.csv"), _csv(R / "t08" / "metrik_ensemble.csv", index_col=0)
+
+
+if not (R / "data.npz").exists() or not (R / "summary.json").exists():
+    st.error("Folder results/ belum lengkap (data.npz atau summary.json tidak ditemukan). Jalankan Tahap 14, lalu kirim results/ ke repo.")
+    st.stop()
+
+D, SUM, GJ, TAB_CHG, EV = muat()
+OPSI = {m: s for m, s in (("Ensemble", "ensemble"), ("RF", "rf")) if f"pr_{s}" in D}      # model downscaling yang tersedia di data.npz
+if not OPSI:
+    st.error("data.npz tidak memuat deret hasil downscaling (pr_ensemble atau pr_rf). Jalankan ulang Tahap 14.")
+    st.stop()
+KAB, LAT, LON, N = D["kabkota"].astype(str), D["lat"], D["lon"], len(D["lat"])
+YR_C = 1981 + np.arange(D["pr_chirps"].shape[0]) // 12
+
+
+def p(x, d=1, plus=False):
+    """Format angka gaya Indonesia (koma desimal)."""
+    s = f"{x:+,.{d}f}" if plus else f"{x:,.{d}f}"
+    return s.replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def tahunan(P, cells):
+    return P[:, cells].astype("float64").mean(1).reshape(-1, 12).sum(1)
+
+
+def tahunan_gcm(cells):
+    return D["pr_gcm"][:, D["grid_gcm"][cells]].astype("float64").mean(1).reshape(-1, 12).sum(1)
+
+
+@st.cache_data(show_spinner=False)
+def kering_sel(seri, k):
+    """% bulan kering (SPI <= -1) per sel untuk tiap rentang di RENT -> (N, 5); NaN bila rentang tidak tercakup penuh oleh deret."""
+    X, yrs = D[f"spi{k}_{seri}"], (YR_C if seri == "chirps" else YR_M)
+    out = np.full((X.shape[1], len(RENT)), np.nan)
+    for j, (a, b) in enumerate(RENT.values()):
+        m = (yrs >= a) & (yrs <= b)
+        if m.any() and yrs[m].max() == b:
+            x = X[m].astype("float32"); v = np.isfinite(x); n = v.sum(0)
+            out[:, j] = np.where(n > 0, 100.0 * ((x <= -1.0) & v).sum(0) / np.maximum(n, 1), np.nan)
+    return out
+
+
+def garis_batas(gj):
+    xs, ys = [], []
+    if gj is None:
+        return xs, ys
+
+    def cincin(c):
+        a = np.asarray(c, dtype=float)
+        xs.extend(a[:, 0].tolist() + [None]); ys.extend(a[:, 1].tolist() + [None])
+
+    def geom(g):
+        if g["type"] == "Polygon":
+            for c in g["coordinates"]: cincin(c)
+        elif g["type"] == "MultiPolygon":
+            for poly in g["coordinates"]:
+                for c in poly: cincin(c)
+        elif g["type"] == "GeometryCollection":
+            for x in g["geometries"]: geom(x)
+
+    if gj["type"] == "FeatureCollection":
+        for f in gj["features"]: geom(f["geometry"])
+    elif gj["type"] == "Feature":
+        geom(gj["geometry"])
+    else:
+        geom(gj)
+    return xs, ys
+
+
+def kisi(z, cells=None):
+    """Nilai per sel -> matriks (lat x lon) untuk heatmap; sel di luar `cells` jadi NaN."""
+    la0, lo0 = LAT.min(), LON.min()
+    i, j = np.rint((LAT - la0) / 0.05).astype(int), np.rint((LON - lo0) / 0.05).astype(int)
+    Z = np.full((i.max() + 1, j.max() + 1), np.nan)
+    ok = np.ones(N, bool) if cells is None else np.isin(np.arange(N), cells)
+    Z[i[ok], j[ok]] = np.asarray(z)[ok]
+    return Z, la0 + 0.05 * np.arange(Z.shape[0]), lo0 + 0.05 * np.arange(Z.shape[1]), (i, j)
+
+
+def tampil(fig, key):
+    if VER >= (1, 50):
+        st.plotly_chart(fig, key=key, config=CFG, width="stretch")
+    else:
+        st.plotly_chart(fig, key=key, config=CFG, use_container_width=True)
+
+
+def rapikan(fig, h, legenda=True, top=None):
+    t = top if top is not None else (30 if legenda else 8)
+    fig.update_layout(height=h, margin=dict(l=44, r=10, t=t, b=34), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", font=dict(family=FONT, size=11, color="#334155"),
+                      showlegend=legenda, legend=dict(orientation="h", y=1.0, x=0, yanchor="bottom", font=dict(size=11)), hoverlabel=dict(font_size=12, font_family=FONT))
+    fig.update_xaxes(gridcolor="#EEF2F7", zeroline=False)
+    fig.update_yaxes(gridcolor="#EEF2F7", zeroline=False)
+    return fig
+
+
+def judul(t, chip=""):
+    c = f'<span class="chip">{chip}</span>' if chip else ""
+    st.markdown(f'<div class="ph"><div class="tt">{t}</div>{c}</div>', unsafe_allow_html=True)
+
+
+def pilih(opsi, key, default):
+    """Pilihan tunggal berbentuk chip; radio horizontal bila Streamlit lama."""
+    if hasattr(st, "pills"):
+        return st.pills("pilih", opsi, selection_mode="single", default=default, key=key, label_visibility="collapsed") or default
+    return st.radio("pilih", opsi, index=opsi.index(default), horizontal=True, key=key, label_visibility="collapsed")
+
+
+def galat(nama, e):
+    st.error(f"Panel {nama} gagal dimuat: {e}")
+
+
+# ---------------------------------------------------------------- kontrol
+c0, cm, c1, c2, c3 = st.columns([2.9, 1.25, 1.25, 1.9, 1.4], gap="small")
+with cm:
+    MODEL = st.selectbox("Model", list(OPSI), index=0)
+SER = OPSI[MODEL]                                                          # nama deret di data.npz: "ensemble" atau "rf"
+YR_M = 1981 + np.arange(D[f"pr_{SER}"].shape[0]) // 12
+SPI_VALID = bool(SUM.get("spi_valid_ensemble" if SER == "ensemble" else "spi_valid", False))
+with c0:
+    st.markdown(f'<div class="judul">Proyeksi Kekeringan Banten 2026–2100</div><div class="sub">CMCC-ESM2 SSP370 → CHIRPS 0,05° · {MODEL} · {int(SUM.get("n_sel", N))} sel</div>', unsafe_allow_html=True)
+with c1:
+    K = st.selectbox("Skala SPI", list(SKALA), index=1, format_func=lambda k: f"SPI-{k}")
+with c2:
+    WIL = st.selectbox("Wilayah", ["Seluruh Banten"] + sorted(set(KAB)),
+                       format_func=lambda x: x if x == "Seluruh Banten" else f"{x} ({int((KAB == x).sum())} sel)")
+with c3:
+    WIN = st.selectbox("Periode proyeksi", list(JEND), index=2, format_func=lambda w: w.replace("-", "–"))
+
+CELLS = np.arange(N) if WIL == "Seluruh Banten" else np.where(KAB == WIL)[0]
+NAMA_WIL = "Banten" if WIL == "Seluruh Banten" else WIL
+W = WIN.replace("-", "–")
+
+# ---------------------------------------------------------------- angka utama
+yil = np.arange(1981, 2101)
+a_c, a_m, a_g = tahunan(D["pr_chirps"], CELLS), tahunan(D[f"pr_{SER}"], CELLS), tahunan_gcm(CELLS)
+ref_i, win_i = (yil >= REF[0]) & (yil <= REF[1]), (yil >= JEND[WIN][0]) & (yil <= JEND[WIN][1])
+d_m, d_g = 100 * (a_m[win_i].mean() / a_m[ref_i].mean() - 1), 100 * (a_g[win_i].mean() / a_g[ref_i].mean() - 1)
+KM, KC = kering_sel(SER, K), kering_sel("chirps", K)
+f0, f1 = float(np.nanmean(KM[CELLS, 0])), float(np.nanmean(KM[CELLS, 2 + list(JEND).index(WIN)])); df_ = f1 - f0
+teruskan = (abs(d_m) >= 0.8 * abs(d_g) and d_m * d_g > 0) if abs(d_g) >= 1 else None     # sinyal GCM sampai ke hasil downscaling
+
+# validasi uji 2015-2025 (deterministik): KS D model, GCM mentah, dan klimatologi sel x bulan
+NAMA_EV = {"ensemble": "Ensemble rata-rata", "rf": "RF (penuh)"}[SER]
+ks_m = ks_g = ks_1 = None
+if EV is not None and {NAMA_EV, "R0 GCM mentah", "R1 klimatologi"} <= set(EV.index):
+    ks_m, ks_g, ks_1 = (float(EV.loc[n, "KS_D"]) for n in (NAMA_EV, "R0 GCM mentah", "R1 klimatologi"))
+
+kata = "lebih kering" if d_g < 0 else "lebih basah"
+kalimat_m = "meneruskan sinyal itu" if teruskan else "memberi sinyal yang lebih kecil atau berbeda" if teruskan is False else "memberi perubahan kecil"
+banner = (f"<b>Intinya:</b> GCM memproyeksikan {NAMA_WIL} <b>{kata}</b> ({p(d_g, 1, True)}% hujan tahunan, {W}). Downscaling {MODEL} {kalimat_m} ({p(d_m, 1, True)}%); "
+          f"bulan kering SPI-{K} <b>{'naik' if df_ > 0 else 'turun'}</b> dari {p(f0, 0)}% ke {p(f1, 0)}% ({p(df_, 0, True)} pp)."
+          + ("" if SPI_VALID else " SPI belum lolos uji distribusi: baca sebagai indikasi."))
+st.markdown(f'<div class="banner">{banner}</div>', unsafe_allow_html=True)
+
+
+def kpi(col, label, nilai, sub, warna):
+    col.markdown(f'<div class="kpi" style="border-left:5px solid {warna}"><div class="l">{label}</div><div class="v">{nilai}</div><div class="s">{sub}</div></div>', unsafe_allow_html=True)
+
+
+k1, k2, k3, k4 = st.columns(4, gap="small")
+kpi(k1, "Hujan tahunan (pengamatan)", f"{p(a_c.mean(), 0)} mm/th", f"CHIRPS 1981–2025 · {NAMA_WIL}", COL["chirps"])
+kpi(k2, f"Perubahan hujan {W}", f"{MODEL} {p(d_m, 1, True)}% · GCM {p(d_g, 1, True)}%", "vs 1981–2014", COL["ok"] if teruskan else COL["warn"])
+kpi(k3, f"Bulan kering (SPI-{K} ≤ −1)", f"{p(f1, 0)}%", f"dari {p(f0, 0)}% pada 1981–2014 ({p(df_, 0, True)} pp)", COL["bad"] if df_ > 0 else COL["ok"])
+if ks_m is not None:
+    kpi(k4, "Kecocokan sebaran (uji 2015–2025)", f"KS D {p(ks_m, 2)}", f"GCM mentah {p(ks_g, 2)} · klimatologi {p(ks_1, 2)} · 0 = sama", COL["ok"] if ks_m < ks_1 else COL["warn"])
+else:
+    kpi(k4, "Kecocokan sebaran", "—", "tabel validasi belum diekspor", COL["info"])
+
+# ---------------------------------------------------------------- baris 1
+b1, b2, b3 = st.columns([1.3, 1.15, 1.0], gap="small")
+with b1, st.container(border=True):
+    judul("Hujan tahunan", "anomali vs 1981–2014")
+    try:
         fig = go.Figure()
-        fig.add_vrect(x0=2025.5, x1=2100.5, fillcolor="#94A3B8", opacity=0.12, line_width=0)              # periode proyeksi
-        fig.add_hrect(y0=-3, y1=-1, fillcolor=COL["bad"], opacity=0.07, line_width=0)                      # zona bulan kering (SPI <= -1)
-        fig.add_hline(y=-1, line_dash="dash", line_color=COL["bad"], line_width=1)
+        fig.add_vrect(x0=2025.5, x1=2100.5, fillcolor="#94A3B8", opacity=0.12, line_width=0)
         fig.add_hline(y=0, line_color="#94A3B8", line_width=1)
-        nilai = []
-        for nm, (s, c) in seri_spi.items():
-            if s is None or s.dropna().empty:
-                continue
-            sm = s.rolling(5, center=True, min_periods=3).mean()                                          # halus 5 tahun
-            nilai += sm.dropna().tolist()
-            fig.add_trace(go.Scatter(x=s.index, y=s.values, mode="lines", line=dict(color=c, width=1), opacity=0.2, showlegend=False, hoverinfo="skip"))
-            fig.add_trace(go.Scatter(x=sm.index, y=sm.values, mode="lines", name=nm, line=dict(color=c, width=3), hovertemplate="%{x}: %{y:+.2f}<extra>" + nm + "</extra>"))
-        if not nilai:
-            raise ValueError(f"deret spi{K} tidak ditemukan di data.npz")
-        fig.add_annotation(x=1981, y=-1, text="bulan kering ≤ −1", showarrow=False, xanchor="left", yanchor="top", font=dict(size=10, color=COL["bad"]))
-        fig.update_yaxes(title_text="SPI", range=[min(-1.3, min(nilai) - 0.15), max(0.8, max(nilai) + 0.15)])
-        fig.update_xaxes(range=[1980, 2101])
-        tampil(rapikan(fig, H1), "spi_tren")
+        for nm, (a, y, c) in {"CHIRPS": (a_c, np.arange(1981, 2026), COL["chirps"]), f"{MODEL}": (a_m, yil, COL["model"]), "GCM mentah": (a_g, yil, COL["gcm"])}.items():
+            an = 100 * (a / a[:34].mean() - 1)
+            fig.add_trace(go.Scatter(x=y, y=an, mode="lines", line=dict(color=c, width=1), opacity=0.2, showlegend=False, hoverinfo="skip"))
+            sm = pd.Series(an, index=y).rolling(11, center=True, min_periods=6).mean()
+            fig.add_trace(go.Scatter(x=sm.index, y=sm.values, mode="lines", name=nm, line=dict(color=c, width=3), hovertemplate="%{x}: %{y:+.1f}%<extra>" + nm + "</extra>"))
+        fig.update_yaxes(title_text="%"); fig.update_xaxes(range=[1980, 2101])
+        tampil(rapikan(fig, H1), "hujan")
     except Exception as e:
-        galat("SPI", e)
+        galat("hujan", e)
+
+with b2, st.container(border=True):
+    judul("Frekuensi bulan kering", f"SPI-{K} · {NAMA_WIL}")
+    try:
+        lab = [f"{w.replace('-', '–')}" for w in RENT]
+        mv = [float(np.nanmean(KM[CELLS, j])) for j in range(len(RENT))]
+        cv = [float(np.nanmean(KC[CELLS, j])) if np.isfinite(KC[CELLS, j]).any() else None for j in range(len(RENT))]
+        gv = [None] * len(RENT)
+        if WIL == "Seluruh Banten" and TAB_CHG is not None:
+            try:
+                t = TAB_CHG[(TAB_CHG["deret"] == "GCM mentah") & (TAB_CHG["skala"] == K)].set_index("jendela")
+                if len(t):
+                    gv[0] = float(t["kering_ref_%"].iloc[0])
+                    for i, w in enumerate(RENT):
+                        if w in t.index: gv[i] = float(t.loc[w, "kering_jendela_%"])
+            except Exception:
+                gv = [None] * len(RENT)
+        fig = go.Figure()
+        fig.add_hline(y=NORMAL_KERING, line_dash="dash", line_color="#64748B", line_width=1)
+        fig.add_trace(go.Bar(x=lab, y=mv, name=MODEL, marker_color=COL["model"], text=[f"{v:.0f}%" for v in mv], textposition="outside", cliponaxis=False))
+        if any(v is not None for v in gv):
+            fig.add_trace(go.Bar(x=lab, y=gv, name="GCM mentah", marker_color=COL["gcm"], text=[f"{v:.0f}%" if v is not None else "" for v in gv], textposition="outside", cliponaxis=False))
+        fig.add_trace(go.Scatter(x=lab, y=cv, mode="markers", name="CHIRPS", marker=dict(symbol="diamond", size=10, color=COL["chirps"], line=dict(color="white", width=1)), connectgaps=False))
+        fig.update_layout(barmode="group", bargap=0.25); fig.update_yaxes(range=[0, max([v for v in mv + gv if v is not None] + [NORMAL_KERING]) * 1.25], title_text="%")
+        tampil(rapikan(fig, H1), "kering")
+    except Exception as e:
+        galat("kekeringan", e)
+
+with b3, st.container(border=True):
+    judul("Peta perubahan", f"SPI-{K} · {W}")
+    try:
+        dz = KM[:, 2 + list(JEND).index(WIN)] - KM[:, 0]
+        Z, la, lo, (ii, jj) = kisi(dz, CELLS)
+        T = np.full(Z.shape, "", dtype=object); T[ii, jj] = KAB
+        m = max(5.0, float(np.nanmax(np.abs(dz))))
+        bx, by = garis_batas(GJ)
+        fig = go.Figure()
+        if WIL != "Seluruh Banten":
+            Zb, _, _, _ = kisi(np.ones(N))
+            fig.add_trace(go.Heatmap(x=lo, y=la, z=Zb, colorscale=[[0, "#E3E7EB"], [1, "#E3E7EB"]], showscale=False, hoverinfo="skip"))
+        fig.add_trace(go.Heatmap(x=lo, y=la, z=Z, text=T, colorscale="RdYlBu_r", zmin=-m, zmax=m, hovertemplate="%{text}<br>%{z:+.1f} pp<extra></extra>", colorbar=dict(title="pp", thickness=10, len=0.85, x=1.0)))
+        fig.add_trace(go.Scatter(x=bx, y=by, mode="lines", line=dict(color="#334155", width=1), hoverinfo="skip", showlegend=False))
+        fig.update_xaxes(visible=False); fig.update_yaxes(visible=False, scaleanchor="x", scaleratio=1)
+        tampil(rapikan(fig, H1, legenda=False), "peta")
+    except Exception as e:
+        galat("peta", e)
+
+# ---------------------------------------------------------------- baris 2
+e1, e2, e3 = st.columns([1.3, 1.15, 1.0], gap="small")
+with e1, st.container(border=True):
+    judul("Dampak per kab/kota", f"SPI-{K} · {W}")
+    try:
+        t = pd.DataFrame({"kab": KAB, "d": KM[:, 2 + list(JEND).index(WIN)] - KM[:, 0]}).groupby("kab").agg(d=("d", "mean"), n=("d", "size")).sort_values("d")
+        lemah, pil = (t["n"] < 10).to_numpy(), (t.index == WIL)
+        fig = go.Figure(go.Bar(x=t["d"], y=[f"{k}{'*' if l else ''}" for k, l in zip(t.index, lemah)], orientation="h",
+                               marker=dict(color=[COL["info"] if l else COL["bad"] for l in lemah], line=dict(color=[COL["ink"] if s else "rgba(0,0,0,0)" for s in pil], width=2)),
+                               text=[p(v, 1, True) for v in t["d"]], textposition="outside", cliponaxis=False, hovertemplate="%{y}: %{x:+.1f} pp<extra></extra>"))
+        fig.update_xaxes(range=[min(0, t["d"].min()) * 1.15, max(1.0, t["d"].max()) * 1.3], title_text="pp"); fig.update_yaxes(automargin=True)
+        tampil(rapikan(fig, H2, legenda=False), "kabkota")
+    except Exception as e:
+        galat("kab/kota", e)
+
+with e2, st.container(border=True):
+    judul("Validasi model", "uji 2015–2025")
+    try:
+        if EV is None:
+            raise ValueError("results/t08/metrik_ensemble.csv belum diekspor")
+        urut = [("R0 GCM mentah", "GCM mentah", COL["gcm"]), ("R1 klimatologi", "Klimatologi", COL["chirps"]), ("GLM (penuh)", "GLM", COL["abu"]), ("NN (penuh)", "NN", COL["abu"]),
+                ("RF (penuh)", "RF", COL["abu"]), ("XGB (penuh)", "XGB", COL["abu"]), ("Ensemble rata-rata", "Ensemble", COL["abu"])]
+        urut = [(k, n + (" ★" if k == NAMA_EV else ""), COL["model"] if k == NAMA_EV else c) for k, n, c in urut if k in EV.index]
+        nama = [u[1] for u in urut]; warna = [u[2] for u in urut]
+        fig = make_subplots(rows=1, cols=2, shared_yaxes=True, horizontal_spacing=0.06, subplot_titles=("Beda sebaran (KS D)", "Galat kuantil (mm/bln)"))
+        for c, (kol, d) in enumerate([("KS_D", 2), ("RMSE_kuantil", 0)], start=1):
+            v = [float(EV.loc[u[0], kol]) for u in urut]
+            fig.add_trace(go.Bar(y=nama, x=v, orientation="h", marker_color=warna, text=[p(x, d) for x in v], textposition="outside", cliponaxis=False, showlegend=False, hovertemplate="%{y}: %{x:.3f}<extra></extra>"), row=1, col=c)
+            fig.update_xaxes(range=[0, max(v) * 1.3], row=1, col=c)
+        fig.update_yaxes(autorange="reversed", automargin=True); fig.update_annotations(font_size=11)
+        tampil(rapikan(fig, H2, legenda=False, top=26), "validasi")
+    except Exception as e:
+        galat("validasi", e)
+
+with e3, st.container(border=True):
+    judul("Tingkat keyakinan")
+    if ks_m is None:
+        sebaran = (COL["info"], "Belum ada", "Hasil uji belum diekspor")
+    elif ks_m < ks_1:
+        sebaran = (COL["ok"], "Lebih baik dari klimatologi", f"KS D {p(ks_m, 2)} vs klimatologi {p(ks_1, 2)}")
+    elif ks_m < ks_g:
+        sebaran = (COL["warn"], "Lebih baik dari GCM mentah", f"Belum melampaui klimatologi (KS D {p(ks_m, 2)} vs {p(ks_1, 2)})")
+    else:
+        sebaran = (COL["bad"], "Belum lolos", f"KS D {p(ks_m, 2)} tidak lebih baik dari GCM mentah ({p(ks_g, 2)})")
+    ITEM = {
+        "Sinyal": (COL["ok"] if teruskan else COL["warn"], "Searah GCM" if teruskan else "Berbeda dari GCM" if teruskan is False else "Sinyal kecil",
+                   f"{MODEL} {p(d_m, 1, True)}% vs GCM {p(d_g, 1, True)}%"),
+        "Sebaran": sebaran,
+        "SPI": (COL["ok"] if SPI_VALID else COL["bad"], "Lolos uji" if SPI_VALID else "Belum lolos", "Distribusi cocok" if SPI_VALID else "Baca sebagai indikasi"),
+        "Waktu": (COL["warn"], "Terbatas", "Urutan bulan ikut GCM; baca frekuensi, bukan bulan tertentu"),
+        "Cakupan": (COL["info"], "Satu lintasan", "1 GCM · SSP370 · 1 anggota, tanpa rentang ketidakpastian"),
+    }
+    pick = pilih(list(ITEM), "yakin", "Sinyal")
+    st.markdown('<div class="meter">' + "".join(f'<span style="background:{w};opacity:{1 if n == pick else .35}"></span>' for n, (w, _, _) in ITEM.items()) + '</div>', unsafe_allow_html=True)
+    w, h, t = ITEM[pick]
+    st.markdown(f'<div class="dt" style="border-left-color:{w}"><b>{h}</b><span>{t}</span></div>', unsafe_allow_html=True)
+
+st.markdown(f'<div class="foot">SPI ≤ −1 = bulan kering · pp = poin persen · * kurang dari 10 sel · Sumber: CHIRPS, CMCC-ESM2 SSP370, GADM · Diperbarui {str(SUM.get("dibuat_utc", ""))[:10]}</div>', unsafe_allow_html=True)

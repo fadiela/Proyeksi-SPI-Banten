@@ -24,6 +24,8 @@ SKALA = {1: "cepat", 3: "musiman", 6: "menengah", 9: "agak panjang", 12: "panjan
 BULAN = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"]
 # token warna: data (model, GCM, CHIRPS) dan status; semua teks gelap di atas latar terang (kontras >= 4,5:1)
 COL = {"chirps": "#1E3A5F", "model": "#0F766E", "gcm": "#D9480F", "ok": "#15803D", "warn": "#B45309", "bad": "#B91C1C", "info": "#64748B", "abu": "#CBD5E1", "ink": "#12263F"}
+# skala SPI: kering = oranye-merah, basah = biru, tengah hampir putih (kontras lebih jelas daripada kuning)
+SPI_SCALE = [[0, "#7F1D1D"], [0.15, "#C2410C"], [0.35, "#FDBA74"], [0.5, "#F8FAFC"], [0.65, "#93C5FD"], [0.85, "#2563EB"], [1, "#1E3A8A"]]
 NORMAL_KERING = 15.87      # P(Z <= -1) x 100: porsi bulan kering bila iklim tidak berubah
 FONT = "Fira Sans, Segoe UI, sans-serif"
 CFG = {"displayModeBar": False, "responsive": True}
@@ -34,29 +36,46 @@ st.markdown("""
 @import url('https://fonts.googleapis.com/css2?family=Fira+Sans:wght@400;500;600;700;800&display=swap');
 html, body, .stApp, .stApp button, .stApp input, .stApp p {font-family: 'Fira Sans', 'Segoe UI', sans-serif;}
 .stApp {background: #F3F6FA;}
-.block-container {padding: 0.6rem 1.2rem 0.2rem 1.2rem; max-width: 100%;}
+.block-container {padding: 0.5rem 1.2rem 0.2rem 1.2rem; max-width: 100%;}
 header[data-testid="stHeader"] {height: 0; visibility: hidden;}
 footer {visibility: hidden;}
 div[data-testid="stVerticalBlock"] {gap: 0.5rem;}
-div[data-testid="stMarkdownContainer"] {margin-bottom: 0 !important;}              /* margin negatif bawaan Streamlit membuat blok HTML saling menimpa */
-div[data-testid="stVerticalBlockBorderWrapper"] {padding: 0.45rem 0.7rem 0.15rem 0.7rem; border-radius: 14px; background: #fff; border: 1px solid #DCE4EE; box-shadow: 0 1px 3px rgba(18,38,63,.06);}
+div[data-testid="stMarkdownContainer"] {margin-bottom: 0 !important;}
+div[data-testid="stVerticalBlockBorderWrapper"] {padding: 0.5rem 0.75rem 0.2rem 0.75rem; border-radius: 14px; background: #fff; border: 1px solid #DCE4EE; box-shadow: 0 1px 3px rgba(18,38,63,.06);}
 [data-testid="stWidgetLabel"] p {font-size: 10.5px; font-weight: 700; color: #475569; text-transform: uppercase; letter-spacing: .05em; margin: 0;}
 [data-testid="stWidgetLabel"] {min-height: 0; margin-bottom: 2px;}
 div[data-baseweb="select"] > div {min-height: 34px; border-radius: 10px; cursor: pointer; font-size: 13.5px;}
-.judul {font-size: 22px; font-weight: 800; line-height: 1.15; color: #12263F; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;}
-.sub {font-size: 12px; color: #475569; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;}
+/* header: judul di tengah, garis oranye di bawah */
+.hdr {text-align: center; border-bottom: 3px solid #F26B1D; padding: 0 0 6px 0; margin-bottom: 2px;}
+.judul {font-size: 22px; font-weight: 800; line-height: 1.2; color: #12263F;}
+.sub {font-size: 12px; color: #475569;}
+/* bar kontrol navy */
+.st-key-kontrol {background: #0B2447; border-radius: 14px; padding: 8px 14px 10px 14px; box-shadow: 0 2px 6px rgba(11,36,71,.25);}
+.st-key-kontrol [data-testid="stWidgetLabel"] p {color: #B6C6E0;}
+.st-key-kontrol div[data-baseweb="select"] > div {background: #13315C; border: 1px solid #2A5A9E; color: #fff;}
+.st-key-kontrol div[data-baseweb="select"] div, .st-key-kontrol div[data-baseweb="select"] span {color: #fff;}
+.st-key-kontrol div[data-baseweb="select"] svg {fill: #fff;}
 .banner {background: #fff; border: 1px solid #DCE4EE; border-left: 5px solid #0F766E; border-radius: 12px; padding: 6px 12px; font-size: 13.2px; line-height: 1.35; color: #12263F;}
-.kpi {background: #fff; border: 1px solid #DCE4EE; border-radius: 12px; padding: 5px 12px; height: 66px; box-shadow: 0 1px 3px rgba(18,38,63,.06); transition: box-shadow .2s;}
+/* kartu KPI: aksen warna di sisi atas, latar tipis */
+.kpi {border: 1px solid #DCE4EE; border-radius: 12px; padding: 6px 12px; height: 72px; box-shadow: 0 1px 3px rgba(18,38,63,.06); transition: box-shadow .2s;}
 .kpi:hover {box-shadow: 0 3px 10px rgba(18,38,63,.12);}
-.kpi .l {font-size: 11px; color: #475569; font-weight: 500;} .kpi .v {font-size: 20px; font-weight: 800; line-height: 1.2; color: #12263F; white-space: nowrap;} .kpi .s {font-size: 11px; color: #475569; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;}
-.ph {display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 0 0 2px 0;}
+.kpi .l {font-size: 11px; color: #475569; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;}
+.kpi .v {font-size: 22px; font-weight: 800; line-height: 1.2; color: #12263F; white-space: nowrap;}
+.kpi .s {font-size: 11px; color: #475569; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;}
+/* judul panel: diberi jarak dari border */
+.ph {display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 8px 0 4px 0;}
 .tt {font-size: 14px; font-weight: 700; color: #12263F; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;}
-.chip {font-size: 10.5px; font-weight: 600; color: #334155; background: #EEF2F7; border-radius: 999px; padding: 1px 8px; white-space: nowrap; flex-shrink: 0;}
+.chip {font-size: 10.5px; font-weight: 600; color: #334155; background: #EEF2F7; border-radius: 999px; padding: 2px 9px; white-space: nowrap; flex-shrink: 0;}
 .meter {display: flex; gap: 4px; margin: 2px 0 6px 0;} .meter span {flex: 1; height: 7px; border-radius: 4px;}
 .dt {border-left: 4px solid #64748B; background: #F8FAFC; border-radius: 8px; padding: 6px 10px; margin-top: 4px; line-height: 1.3;}
 .dt b {display: block; font-size: 13.5px; color: #12263F;} .dt span {font-size: 12px; color: #475569;}
-.foot {font-size: 11px; color: #475569; text-align: center;}
+/* bar info bawah */
+.info {display: flex; align-items: center; gap: 12px; background: #fff; border: 1px solid #DCE4EE; border-radius: 12px; padding: 6px 12px; font-size: 11.5px; color: #475569; line-height: 1.3;}
+.info .pill {background: #0B2447; color: #fff; border-radius: 999px; padding: 3px 12px; font-weight: 600; white-space: nowrap;}
+/* pilihan chip: yang aktif navy */
 div[data-testid="stButtonGroup"] button {cursor: pointer; transition: background .15s, border-color .15s; font-size: 12.5px;}
+div[data-testid="stButtonGroup"] button[data-testid="stBaseButton-pillsActive"] {background: #0B2447 !important; border-color: #0B2447 !important;}
+div[data-testid="stButtonGroup"] button[data-testid="stBaseButton-pillsActive"] p {color: #fff !important;}
 </style>
 """, unsafe_allow_html=True)
 
@@ -223,22 +242,22 @@ def galat(nama, e):
     st.error(f"Panel {nama} gagal dimuat: {e}")
 
 
-# ---------------------------------------------------------------- kontrol
-c0, cm, c1, c2, c3 = st.columns([2.9, 1.25, 1.25, 1.9, 1.4], gap="small")
-with cm:
-    MODEL = st.selectbox("Model", list(OPSI), index=0)
+# ---------------------------------------------------------------- header dan kontrol
+st.markdown(f'<div class="hdr"><div class="judul">Dashboard Proyeksi SPI Banten 2026–2100</div><div class="sub">Downscaling statistik CMCC-ESM2 SSP370 → CHIRPS 0,05° · SPI-1 sampai SPI-12 · {int(SUM.get("n_sel", N))} sel</div></div>', unsafe_allow_html=True)
+with st.container(key="kontrol"):
+    cm, c1, c2, c3 = st.columns([1.2, 1.2, 2.2, 1.5], gap="small")
+    with cm:
+        MODEL = st.selectbox("Model", list(OPSI), index=0)
+    with c1:
+        K = st.selectbox("Skala SPI", list(SKALA), index=1, format_func=lambda k: f"SPI-{k} ({SKALA[k]})")
+    with c2:
+        WIL = st.selectbox("Wilayah", ["Seluruh Banten"] + sorted(set(KAB)),
+                           format_func=lambda x: x if x == "Seluruh Banten" else f"{x} ({int((KAB == x).sum())} sel)")
+    with c3:
+        WIN = st.selectbox("Periode proyeksi", list(JEND), index=2, format_func=lambda w: w.replace("-", "–"))
 SER = OPSI[MODEL]                                                          # nama deret di data.npz: "ensemble" atau "rf"
 YR_M = 1981 + np.arange(D[f"pr_{SER}"].shape[0]) // 12
 SPI_VALID = bool(SUM.get("spi_valid_ensemble" if SER == "ensemble" else "spi_valid", False))
-with c0:
-    st.markdown(f'<div class="judul">Proyeksi SPI Banten 2026–2100</div><div class="sub">CMCC-ESM2 SSP370 → CHIRPS 0,05° · {MODEL} · {int(SUM.get("n_sel", N))} sel</div>', unsafe_allow_html=True)
-with c1:
-    K = st.selectbox("Skala SPI", list(SKALA), index=1, format_func=lambda k: f"SPI-{k}")
-with c2:
-    WIL = st.selectbox("Wilayah", ["Seluruh Banten"] + sorted(set(KAB)),
-                       format_func=lambda x: x if x == "Seluruh Banten" else f"{x} ({int((KAB == x).sum())} sel)")
-with c3:
-    WIN = st.selectbox("Periode proyeksi", list(JEND), index=2, format_func=lambda w: w.replace("-", "–"))
 
 CELLS = np.arange(N) if WIL == "Seluruh Banten" else np.where(KAB == WIL)[0]
 NAMA_WIL = "Banten" if WIL == "Seluruh Banten" else WIL
@@ -271,8 +290,14 @@ banner = (f"<b>Intinya:</b> SPI-{K} rata-rata {NAMA_WIL} pada {W} = <b>{p(s1, 2,
 st.markdown(f'<div class="banner">{banner}</div>', unsafe_allow_html=True)
 
 
+def _tint(hexc, a=0.07):
+    h = hexc.lstrip("#")
+    r, g, b = (int(h[i:i + 2], 16) for i in (0, 2, 4))
+    return f"rgba({r},{g},{b},{a})"
+
+
 def kpi(col, label, nilai, sub, warna):
-    col.markdown(f'<div class="kpi" style="border-left:5px solid {warna}"><div class="l">{label}</div><div class="v">{nilai}</div><div class="s">{sub}</div></div>', unsafe_allow_html=True)
+    col.markdown(f'<div class="kpi" style="border-top:4px solid {warna};background:{_tint(warna)}"><div class="l">{label}</div><div class="v">{nilai}</div><div class="s">{sub}</div></div>', unsafe_allow_html=True)
 
 
 k1, k2, k3, k4 = st.columns(4, gap="small")
@@ -285,8 +310,8 @@ else:
     kpi(k4, "Kecocokan sebaran", "—", "tabel validasi belum diekspor", COL["info"])
 
 # ---------------------------------------------------------------- tata letak: peta besar di kiri; grafik di tengah dan kanan
-HB, HMAP, HKY = 246, 332, 160      # tinggi kotak (px): kolom kiri 332 + 8 + 160 = kolom lain 246 + 8 + 246
-CB, CMAP = 196, 240                # tinggi grafik di dalam kotak
+HB, HMAP, HKY = 246, 316, 176      # tinggi kotak (px): kolom kiri 316 + 8 + 176 = kolom lain 246 + 8 + 246
+CB, CMAP = 196, 232                # tinggi grafik di dalam kotak
 
 
 def kotak(h):
@@ -325,7 +350,7 @@ with colA:
             if WIL != "Seluruh Banten":
                 Zb, _, _, _ = kisi(np.ones(N))
                 fig.add_trace(go.Heatmap(x=lo, y=la, z=Zb, colorscale=[[0, "#E3E7EB"], [1, "#E3E7EB"]], showscale=False, hoverinfo="skip"))
-            fig.add_trace(go.Heatmap(x=lo, y=la, z=Z, text=T, colorscale="RdYlBu", zmin=zmin, zmax=zmax, zmid=0,
+            fig.add_trace(go.Heatmap(x=lo, y=la, z=Z, text=T, colorscale=SPI_SCALE, zmin=zmin, zmax=zmax, xgap=1, ygap=1,
                                      hovertemplate="%{text}<br>SPI %{z:+.2f}<extra></extra>",
                                      colorbar=dict(title=dict(text="SPI", side="top"), thickness=10, len=0.95, x=1.0, tickfont=dict(size=10), **bar_tick)))
             fig.add_trace(go.Scatter(x=bx, y=by, mode="lines", line=dict(color="#334155", width=1), hoverinfo="skip", showlegend=False))
@@ -359,32 +384,32 @@ with colA:
         w, h, t = ITEM[pick]
         st.markdown(f'<div class="dt" style="border-left-color:{w}"><b>{h}</b><span>{t}</span></div>', unsafe_allow_html=True)
 
-# ---- kolom tengah: garis SPI + frekuensi bulan kering
+# ---- kolom tengah: SPI tahunan (batang kering/basah + garis halus) + frekuensi bulan kering
 with colB:
     with kotak(HB):
-        judul("Nilai SPI dari waktu ke waktu", f"SPI-{K} · rata-rata {NAMA_WIL}" + ("" if SPI_VALID else " · indikasi"))
+        judul("SPI dari waktu ke waktu", f"SPI-{K} · rata-rata {NAMA_WIL}" + ("" if SPI_VALID else " · indikasi"))
         try:
-            seri_spi = {"CHIRPS": (spi_tahunan("chirps", YR_C, CELLS), COL["chirps"]),
-                        MODEL: (spi_tahunan(SER, YR_M, CELLS), COL["model"]),
-                        "GCM mentah": (spi_tahunan("gcm", 1981 + np.arange(D[f"spi{K}_gcm"].shape[0]) // 12, CELLS) if f"spi{K}_gcm" in D else None, COL["gcm"])}
+            s_m = spi_tahunan(SER, YR_M, CELLS)
+            if s_m is None or s_m.dropna().empty:
+                raise ValueError(f"deret spi{K} tidak ditemukan di data.npz")
+            garis = {"CHIRPS": (spi_tahunan("chirps", YR_C, CELLS), COL["chirps"]), f"{MODEL} (halus 5 th)": (s_m, COL["model"]),
+                     "GCM mentah": (spi_tahunan("gcm", 1981 + np.arange(D[f"spi{K}_gcm"].shape[0]) // 12, CELLS) if f"spi{K}_gcm" in D else None, COL["gcm"])}
             fig = go.Figure()
-            fig.add_vrect(x0=2025.5, x1=2100.5, fillcolor="#94A3B8", opacity=0.12, line_width=0)          # periode proyeksi
-            fig.add_hrect(y0=-3, y1=-1, fillcolor=COL["bad"], opacity=0.07, line_width=0)                  # zona bulan kering (SPI <= -1)
-            fig.add_hline(y=-1, line_dash="dash", line_color=COL["bad"], line_width=1)
+            fig.add_vrect(x0=2025.5, x1=2100.5, fillcolor="#94A3B8", opacity=0.10, line_width=0)           # periode proyeksi
+            fig.add_hline(y=-1, line_dash="dash", line_color=COL["bad"], line_width=1)                      # ambang bulan kering
             fig.add_hline(y=0, line_color="#94A3B8", line_width=1)
-            nilai = []
-            for nm, (s, c) in seri_spi.items():
+            fig.add_trace(go.Bar(x=s_m.index, y=s_m.values, name="Tahunan: kering / basah", marker_color=["rgba(234,88,12,.55)" if v < 0 else "rgba(59,130,246,.55)" for v in s_m.values],
+                                 hovertemplate="%{x}: %{y:+.2f}<extra>SPI tahunan</extra>", showlegend=False))
+            for nm, (s, c) in garis.items():
                 if s is None or s.dropna().empty:
                     continue
-                sm = s.rolling(5, center=True, min_periods=3).mean()                                      # halus 5 tahun
-                nilai += sm.dropna().tolist()
-                fig.add_trace(go.Scatter(x=s.index, y=s.values, mode="lines", line=dict(color=c, width=1), opacity=0.2, showlegend=False, hoverinfo="skip"))
-                fig.add_trace(go.Scatter(x=sm.index, y=sm.values, mode="lines", name=nm, line=dict(color=c, width=3), hovertemplate="%{x}: %{y:+.2f}<extra>" + nm + "</extra>"))
-            if not nilai:
-                raise ValueError(f"deret spi{K} tidak ditemukan di data.npz")
-            fig.add_annotation(x=1981, y=-1, text="bulan kering ≤ −1", showarrow=False, xanchor="left", yanchor="top", font=dict(size=10, color=COL["bad"]))
+                sm = s.rolling(5, center=True, min_periods=3).mean()
+                fig.add_trace(go.Scatter(x=sm.index, y=sm.values, mode="lines", name=nm, line=dict(color=c, width=2.5), hovertemplate="%{x}: %{y:+.2f}<extra>" + nm + "</extra>"))
+            fig.add_annotation(x=1981, y=-1, text="ambang bulan kering −1", showarrow=False, xanchor="left", yanchor="top", font=dict(size=10, color=COL["bad"]))
             fig.add_annotation(x=2027, xref="x", y=0.02, yref="paper", text="proyeksi", showarrow=False, xanchor="left", yanchor="bottom", font=dict(size=10, color="#64748B"))
-            fig.update_yaxes(title_text="SPI", range=[min(-1.3, min(nilai) - 0.15), max(0.8, max(nilai) + 0.15)])
+            lo_, hi_ = float(s_m.min()), float(s_m.max())
+            fig.update_layout(bargap=0.15)
+            fig.update_yaxes(title_text="SPI", range=[min(-1.3, lo_ - 0.1), max(0.8, hi_ + 0.1)])
             fig.update_xaxes(range=[1980, 2101])
             tampil(rapikan(fig, CB), "spi_tren")
         except Exception as e:
@@ -407,12 +432,13 @@ with colB:
                 except Exception:
                     gv = [None] * len(RENT)
             fig = go.Figure()
+            fig.add_hrect(y0=0, y1=NORMAL_KERING, fillcolor="#94A3B8", opacity=0.10, line_width=0)           # zona "normal"
             fig.add_hline(y=NORMAL_KERING, line_dash="dash", line_color="#64748B", line_width=1, annotation_text=f"normal {p(NORMAL_KERING, 1)}%", annotation_position="top left", annotation_font_size=10)
-            fig.add_trace(go.Bar(x=lab, y=mv, name=MODEL, marker_color=COL["model"], text=[f"{v:.0f}%" for v in mv], textposition="outside", cliponaxis=False))
+            fig.add_trace(go.Bar(x=lab, y=mv, name=MODEL, marker_color=COL["model"], text=[f"{v:.0f}%" for v in mv], textposition="outside", cliponaxis=False, textfont=dict(size=12, color=COL["ink"])))
             if any(v is not None for v in gv):
-                fig.add_trace(go.Bar(x=lab, y=gv, name="GCM mentah", marker_color=COL["gcm"], text=[f"{v:.0f}%" if v is not None else "" for v in gv], textposition="outside", cliponaxis=False))
-            fig.add_trace(go.Scatter(x=lab, y=cv, mode="markers", name="CHIRPS", marker=dict(symbol="diamond", size=10, color=COL["chirps"], line=dict(color="white", width=1)), connectgaps=False))
-            fig.update_layout(barmode="group", bargap=0.25); fig.update_yaxes(range=[0, max([v for v in mv + gv if v is not None] + [NORMAL_KERING]) * 1.25], title_text="% bulan")
+                fig.add_trace(go.Bar(x=lab, y=gv, name="GCM mentah", marker_color=COL["gcm"], text=[f"{v:.0f}%" if v is not None else "" for v in gv], textposition="outside", cliponaxis=False, textfont=dict(size=12, color=COL["ink"])))
+            fig.add_trace(go.Scatter(x=lab, y=cv, mode="markers", name="CHIRPS", marker=dict(symbol="diamond", size=11, color=COL["chirps"], line=dict(color="white", width=1.5)), connectgaps=False))
+            fig.update_layout(barmode="group", bargap=0.22); fig.update_yaxes(range=[0, max([v for v in mv + gv if v is not None] + [NORMAL_KERING]) * 1.3], title_text="% bulan")
             tampil(rapikan(fig, CB), "kering")
         except Exception as e:
             galat("kekeringan", e)
@@ -422,15 +448,18 @@ with colC:
     with kotak(HB):
         judul("SPI per kab/kota", f"SPI-{K} · {W}")
         try:
+            from plotly.colors import sample_colorscale
             t = pd.DataFrame({"kab": KAB, "s": S_CELL, "d": KM[:, J_W] - KM[:, 0]}).groupby("kab").agg(s=("s", "mean"), d=("d", "mean"), n=("s", "size")).sort_values("s")
             lemah, pil = (t["n"] < 10).to_numpy(), (t.index == WIL)
-            warna = [COL["info"] if l else (COL["bad"] if v < 0 else COL["chirps"]) for l, v in zip(lemah, t["s"])]
+            mm = max(0.6, float(t["s"].abs().max()))                                                        # warna batang memakai skala yang sama dengan peta
+            warna = [COL["info"] if l else sample_colorscale(SPI_SCALE, [float(np.clip(0.5 + v / (2 * mm), 0, 1))])[0] for l, v in zip(lemah, t["s"])]
             fig = go.Figure(go.Bar(x=t["s"], y=[f"{k}{'*' if l else ''}" for k, l in zip(t.index, lemah)], orientation="h",
-                                   marker=dict(color=warna, line=dict(color=[COL["ink"] if s else "rgba(0,0,0,0)" for s in pil], width=2)),
-                                   text=[p(v, 2, True) for v in t["s"]], textposition="outside", cliponaxis=False,
+                                   marker=dict(color=warna, line=dict(color=[COL["ink"] if s else "rgba(18,38,63,.25)" for s in pil], width=[2 if s else 0.8 for s in pil])),
+                                   text=[p(v, 2, True) for v in t["s"]], textposition="outside", cliponaxis=False, textfont=dict(size=12, color=COL["ink"]),
                                    customdata=t["d"], hovertemplate="%{y}: SPI %{x:+.2f}<br>bulan kering %{customdata:+.1f} pp<extra></extra>"))
             fig.add_vline(x=0, line_color="#94A3B8", line_width=1)
             lim = max(0.3, float(t["s"].abs().max()))
+            fig.update_layout(bargap=0.25)
             fig.update_xaxes(range=[-lim * 1.5, lim * 1.5], title_text="SPI rata-rata (0 = acuan 1981–2014)"); fig.update_yaxes(automargin=True)
             tampil(rapikan(fig, CB, legenda=False), "kabkota")
         except Exception as e:
@@ -449,10 +478,13 @@ with colC:
             for c, (kol, d) in enumerate([("KS_D", 2), ("RMSE_kuantil", 0)], start=1):
                 v = [float(EV.loc[u[0], kol]) for u in urut]
                 fig.add_trace(go.Bar(y=nama, x=v, orientation="h", marker_color=warna, text=[p(x, d) for x in v], textposition="outside", cliponaxis=False, showlegend=False, hovertemplate="%{y}: %{x:.3f}<extra></extra>"), row=1, col=c)
+                if "R1 klimatologi" in EV.index:                                                            # garis acuan: model harus berada di kirinya
+                    fig.add_vline(x=float(EV.loc["R1 klimatologi", kol]), line_dash="dot", line_color=COL["chirps"], line_width=1.5, row=1, col=c)
                 fig.update_xaxes(range=[0, max(v) * 1.35], row=1, col=c)
             fig.update_yaxes(autorange="reversed", automargin=True); fig.update_annotations(font_size=10)
+            fig.update_layout(bargap=0.25)
             tampil(rapikan(fig, CB, legenda=False, top=26), "validasi")
         except Exception as e:
             galat("validasi", e)
 
-st.markdown(f'<div class="foot">SPI bulanan: ≤ −2 kering ekstrem · −2 s.d. −1,5 sangat kering · −1,5 s.d. −1 kering · −1 s.d. +1 normal · ≥ +1 basah · bulan kering = SPI ≤ −1 · rata-rata periode dibaca relatif terhadap 1981–2014 (≈ 0) · pp = poin persen · * kurang dari 10 sel · Sumber: CHIRPS, CMCC-ESM2 SSP370, GADM · Diperbarui {str(SUM.get("dibuat_utc", ""))[:10]}</div>', unsafe_allow_html=True)
+st.markdown(f'<div class="info"><span class="pill">● SPI 1981–2100 · acuan 1981–2014</span><span>SPI bulanan: ≤ −2 kering ekstrem · −2 s.d. −1,5 sangat kering · −1,5 s.d. −1 kering · −1 s.d. +1 normal · ≥ +1 basah · bulan kering = SPI ≤ −1 · rata-rata periode dibaca relatif terhadap 1981–2014 (≈ 0) · pp = poin persen · * kurang dari 10 sel · Sumber: CHIRPS, CMCC-ESM2 SSP370, GADM · Diperbarui {str(SUM.get("dibuat_utc", ""))[:10]}</span></div>', unsafe_allow_html=True)

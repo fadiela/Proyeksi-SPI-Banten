@@ -1,8 +1,10 @@
-# Dashboard satu halaman: proyeksi kekeringan (SPI) Banten 2026-2100.
+# Dashboard satu halaman: proyeksi SPI Banten 2026-2100 (hasil downscaling ke grid CHIRPS 0,05 derajat).
 # Membaca hanya folder results/ (tidak ada pelatihan model saat aplikasi berjalan).
 # Metode: downscaling statistik tanpa perfect prognosis (GLM, RF, XGBoost, NN, dan ensemble rata-ratanya), CMCC-ESM2 SSP370 -> CHIRPS 0,05 derajat. Kontrak data: lihat Tahap 14.
+# Tampilan utama = NILAI SPI (peta per sel, garis waktu, per kab/kota). Frekuensi bulan kering (SPI <= -1) jadi ringkasan pendukung.
 import json
 import re
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -11,7 +13,7 @@ import plotly.graph_objects as go
 import streamlit as st
 from plotly.subplots import make_subplots
 
-st.set_page_config(page_title="Proyeksi Kekeringan Banten", page_icon="🌧️", layout="wide", initial_sidebar_state="collapsed")
+st.set_page_config(page_title="Proyeksi SPI Banten", page_icon="🌧️", layout="wide", initial_sidebar_state="collapsed")
 
 ROOT = Path(__file__).resolve().parents[1]
 R = ROOT / "results" if (ROOT / "results").exists() else Path.cwd() / "results"
@@ -19,6 +21,7 @@ REF, UJI = (1981, 2014), (2015, 2025)
 JEND = {"2026-2050": (2026, 2050), "2051-2075": (2051, 2075), "2076-2100": (2076, 2100)}
 RENT = {"1981-2014": REF, "2015-2025": UJI, **JEND}          # urutan kolom tabel bulan kering
 SKALA = {1: "cepat", 3: "musiman", 6: "menengah", 9: "agak panjang", 12: "panjang"}
+BULAN = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"]
 # token warna: data (model, GCM, CHIRPS) dan status; semua teks gelap di atas latar terang (kontras >= 4,5:1)
 COL = {"chirps": "#1E3A5F", "model": "#0F766E", "gcm": "#D9480F", "ok": "#15803D", "warn": "#B45309", "bad": "#B91C1C", "info": "#64748B", "abu": "#CBD5E1", "ink": "#12263F"}
 NORMAL_KERING = 15.87      # P(Z <= -1) x 100: porsi bulan kering bila iklim tidak berubah
@@ -98,6 +101,21 @@ def p(x, d=1, plus=False):
     return s.replace(",", "X").replace(".", ",").replace("X", ".")
 
 
+def kat(v):
+    """Kategori SPI standar untuk satu nilai."""
+    if not np.isfinite(v):
+        return "tidak ada data"
+    if v <= -2:
+        return "kering ekstrem"
+    if v <= -1.5:
+        return "sangat kering"
+    if v <= -1:
+        return "kering"
+    if v < 1:
+        return "normal" if abs(v) >= 0.15 else "mendekati normal"
+    return "basah"
+
+
 def tahunan(P, cells):
     return P[:, cells].astype("float64").mean(1).reshape(-1, 12).sum(1)
 
@@ -117,6 +135,27 @@ def kering_sel(seri, k):
             x = X[m].astype("float32"); v = np.isfinite(x); n = v.sum(0)
             out[:, j] = np.where(n > 0, 100.0 * ((x <= -1.0) & v).sum(0) / np.maximum(n, 1), np.nan)
     return out
+
+
+@st.cache_data(show_spinner=False)
+def spi_rata(seri, k, a, b):
+    """SPI rata-rata per sel pada tahun a..b -> (N,); NaN bila tidak ada data."""
+    X, yrs = D[f"spi{k}_{seri}"], (YR_C if seri == "chirps" else YR_M)
+    m = (yrs >= a) & (yrs <= b)
+    if not m.any():
+        return np.full(X.shape[1], np.nan)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", category=RuntimeWarning)
+        return np.nanmean(X[m].astype("float32"), axis=0)
+
+
+def spi_tahunan(seri, yrs, cells):
+    """SPI rata-rata wilayah per tahun (antar sel terpilih dan antar bulan). None bila deret tidak ada atau bukan grid 396 sel."""
+    kunci = f"spi{K}_{seri}"
+    if kunci not in D or D[kunci].shape[1] != N:
+        return None
+    x = pd.DataFrame(D[kunci][:, cells].astype("float32")).mean(axis=1)       # NaN awal (k-1 bulan) diabaikan
+    return x.groupby(np.asarray(yrs)[: len(x)]).mean()
 
 
 def garis_batas(gj):
@@ -196,7 +235,7 @@ SER = OPSI[MODEL]                                                          # nam
 YR_M = 1981 + np.arange(D[f"pr_{SER}"].shape[0]) // 12
 SPI_VALID = bool(SUM.get("spi_valid_ensemble" if SER == "ensemble" else "spi_valid", False))
 with c0:
-    st.markdown(f'<div class="judul">Proyeksi Kekeringan Banten 2026–2100</div><div class="sub">CMCC-ESM2 SSP370 → CHIRPS 0,05° · {MODEL} · {int(SUM.get("n_sel", N))} sel</div>', unsafe_allow_html=True)
+    st.markdown(f'<div class="judul">Proyeksi SPI Banten 2026–2100</div><div class="sub">CMCC-ESM2 SSP370 → CHIRPS 0,05° · {MODEL} · {int(SUM.get("n_sel", N))} sel</div>', unsafe_allow_html=True)
 with c1:
     K = st.selectbox("Skala SPI", list(SKALA), index=1, format_func=lambda k: f"SPI-{k}")
 with c2:
@@ -208,14 +247,18 @@ with c3:
 CELLS = np.arange(N) if WIL == "Seluruh Banten" else np.where(KAB == WIL)[0]
 NAMA_WIL = "Banten" if WIL == "Seluruh Banten" else WIL
 W = WIN.replace("-", "–")
+A_W, B_W = JEND[WIN]
+J_W = 2 + list(JEND).index(WIN)                                            # kolom periode terpilih di tabel bulan kering
 
 # ---------------------------------------------------------------- angka utama
 yil = np.arange(1981, 2101)
 a_c, a_m, a_g = tahunan(D["pr_chirps"], CELLS), tahunan(D[f"pr_{SER}"], CELLS), tahunan_gcm(CELLS)
-ref_i, win_i = (yil >= REF[0]) & (yil <= REF[1]), (yil >= JEND[WIN][0]) & (yil <= JEND[WIN][1])
+ref_i, win_i = (yil >= REF[0]) & (yil <= REF[1]), (yil >= A_W) & (yil <= B_W)
 d_m, d_g = 100 * (a_m[win_i].mean() / a_m[ref_i].mean() - 1), 100 * (a_g[win_i].mean() / a_g[ref_i].mean() - 1)
 KM, KC = kering_sel(SER, K), kering_sel("chirps", K)
-f0, f1 = float(np.nanmean(KM[CELLS, 0])), float(np.nanmean(KM[CELLS, 2 + list(JEND).index(WIN)])); df_ = f1 - f0
+f0, f1 = float(np.nanmean(KM[CELLS, 0])), float(np.nanmean(KM[CELLS, J_W])); df_ = f1 - f0
+S_CELL = spi_rata(SER, K, A_W, B_W)                                        # SPI rata-rata periode proyeksi per sel
+s1 = float(np.nanmean(S_CELL[CELLS]))
 teruskan = (abs(d_m) >= 0.8 * abs(d_g) and d_m * d_g > 0) if abs(d_g) >= 1 else None     # sinyal GCM sampai ke hasil downscaling
 
 # validasi uji 2015-2025 (deterministik): KS D model, GCM mentah, dan klimatologi sel x bulan
@@ -226,8 +269,8 @@ if EV is not None and {NAMA_EV, "R0 GCM mentah", "R1 klimatologi"} <= set(EV.ind
 
 kata = "lebih kering" if d_g < 0 else "lebih basah"
 kalimat_m = "meneruskan sinyal itu" if teruskan else "memberi sinyal yang lebih kecil atau berbeda" if teruskan is False else "memberi perubahan kecil"
-banner = (f"<b>Intinya:</b> GCM memproyeksikan {NAMA_WIL} <b>{kata}</b> ({p(d_g, 1, True)}% hujan tahunan, {W}). Downscaling {MODEL} {kalimat_m} ({p(d_m, 1, True)}%); "
-          f"bulan kering SPI-{K} <b>{'naik' if df_ > 0 else 'turun'}</b> dari {p(f0, 0)}% ke {p(f1, 0)}% ({p(df_, 0, True)} pp)."
+banner = (f"<b>Intinya:</b> SPI-{K} rata-rata {NAMA_WIL} pada {W} = <b>{p(s1, 2, True)}</b> ({kat(s1)}). Bulan kering (SPI ≤ −1) <b>{'naik' if df_ > 0 else 'turun'}</b> "
+          f"dari {p(f0, 0)}% ke {p(f1, 0)}% ({p(df_, 0, True)} pp). GCM mentah memproyeksikan hujan <b>{kata}</b> ({p(d_g, 1, True)}%); {MODEL} {kalimat_m} ({p(d_m, 1, True)}%)."
           + ("" if SPI_VALID else " SPI belum lolos uji distribusi: baca sebagai indikasi."))
 st.markdown(f'<div class="banner">{banner}</div>', unsafe_allow_html=True)
 
@@ -237,9 +280,9 @@ def kpi(col, label, nilai, sub, warna):
 
 
 k1, k2, k3, k4 = st.columns(4, gap="small")
-kpi(k1, "Hujan tahunan (pengamatan)", f"{p(a_c.mean(), 0)} mm/th", f"CHIRPS 1981–2025 · {NAMA_WIL}", COL["chirps"])
-kpi(k2, f"Perubahan hujan {W}", f"{MODEL} {p(d_m, 1, True)}% · GCM {p(d_g, 1, True)}%", "vs 1981–2014", COL["ok"] if teruskan else COL["warn"])
-kpi(k3, f"Bulan kering (SPI-{K} ≤ −1)", f"{p(f1, 0)}%", f"dari {p(f0, 0)}% pada 1981–2014 ({p(df_, 0, True)} pp)", COL["bad"] if df_ > 0 else COL["ok"])
+kpi(k1, f"SPI-{K} rata-rata {W}", f"{p(s1, 2, True)} · {kat(s1)}", f"{MODEL} · {NAMA_WIL} · 1981–2014 ≈ 0 (acuan)", COL["bad"] if s1 <= -0.15 else COL["info"] if s1 < 0.15 else COL["chirps"])
+kpi(k2, f"Bulan kering (SPI-{K} ≤ −1)", f"{p(f1, 0)}%", f"dari {p(f0, 0)}% pada 1981–2014 ({p(df_, 0, True)} pp) · normal {p(NORMAL_KERING, 1)}%", COL["bad"] if df_ > 0 else COL["ok"])
+kpi(k3, f"Perubahan hujan {W}", f"{MODEL} {p(d_m, 1, True)}% · GCM {p(d_g, 1, True)}%", f"vs 1981–2014 · CHIRPS {p(a_c.mean(), 0)} mm/th", COL["ok"] if teruskan else COL["warn"])
 if ks_m is not None:
     kpi(k4, "Kecocokan sebaran (uji 2015–2025)", f"KS D {p(ks_m, 2)}", f"GCM mentah {p(ks_g, 2)} · klimatologi {p(ks_1, 2)} · 0 = sama", COL["ok"] if ks_m < ks_1 else COL["warn"])
 else:
@@ -247,21 +290,12 @@ else:
 
 # ---------------------------------------------------------------- baris 1
 b1, b2, b3 = st.columns([1.3, 1.15, 1.0], gap="small")
-def spi_tahunan(seri, yrs):
-    """SPI rata-rata wilayah per tahun (rata-rata antar sel terpilih dan antar bulan). None bila deret tidak ada / tidak cocok."""
-    kunci = f"spi{K}_{seri}"
-    if kunci not in D or D[kunci].shape[1] != N:          # deret GCM mentah bisa berada di grid GCM, bukan 396 sel
-        return None
-    x = pd.DataFrame(D[kunci][:, CELLS].astype("float32")).mean(axis=1)    # rata-rata antar sel; NaN awal (k-1 bulan) diabaikan
-    return x.groupby(np.asarray(yrs)[: len(x)]).mean()
-
-
 with b1, st.container(border=True):
     judul("Nilai SPI", f"SPI-{K} · rata-rata wilayah" + ("" if SPI_VALID else " · indikasi"))
     try:
-        seri_spi = {"CHIRPS": (spi_tahunan("chirps", YR_C), COL["chirps"]),
-                    MODEL: (spi_tahunan(SER, YR_M), COL["model"]),
-                    "GCM mentah": (spi_tahunan("gcm", 1981 + np.arange(D["spi%d_gcm" % K].shape[0]) // 12) if f"spi{K}_gcm" in D else None, COL["gcm"])}
+        seri_spi = {"CHIRPS": (spi_tahunan("chirps", YR_C, CELLS), COL["chirps"]),
+                    MODEL: (spi_tahunan(SER, YR_M, CELLS), COL["model"]),
+                    "GCM mentah": (spi_tahunan("gcm", 1981 + np.arange(D[f"spi{K}_gcm"].shape[0]) // 12, CELLS) if f"spi{K}_gcm" in D else None, COL["gcm"])}
         fig = go.Figure()
         fig.add_vrect(x0=2025.5, x1=2100.5, fillcolor="#94A3B8", opacity=0.12, line_width=0)              # periode proyeksi
         fig.add_hrect(y0=-3, y1=-1, fillcolor=COL["bad"], opacity=0.07, line_width=0)                      # zona bulan kering (SPI <= -1)
@@ -285,7 +319,7 @@ with b1, st.container(border=True):
         galat("SPI", e)
 
 with b2, st.container(border=True):
-    judul("Frekuensi bulan kering", f"SPI-{K} · {NAMA_WIL}")
+    judul("Frekuensi bulan kering", f"SPI-{K} ≤ −1 · {NAMA_WIL}")
     try:
         lab = [f"{w.replace('-', '–')}" for w in RENT]
         mv = [float(np.nanmean(KM[CELLS, j])) for j in range(len(RENT))]
@@ -312,35 +346,56 @@ with b2, st.container(border=True):
         galat("kekeringan", e)
 
 with b3, st.container(border=True):
-    judul("Peta perubahan", f"SPI-{K} · {W}")
+    judul("Peta SPI", f"SPI-{K} · {W}")
     try:
-        dz = KM[:, 2 + list(JEND).index(WIN)] - KM[:, 0]
-        Z, la, lo, (ii, jj) = kisi(dz, CELLS)
+        mode = pilih(["Rata-rata periode", "Satu bulan"], "mode_peta", "Rata-rata periode")
+        tinggi, bar_tick = H1 - 28, {}
+        if mode == "Satu bulan":
+            ca, cb = st.columns(2, gap="small")
+            th = ca.selectbox("Tahun", list(range(A_W, B_W + 1)), key=f"th_{WIN}")
+            bl = cb.selectbox("Bulan", list(range(1, 13)), format_func=lambda m: BULAN[m - 1], key="bl_peta")
+            idx = (th - 1981) * 12 + (bl - 1)
+            z = D[f"spi{K}_{SER}"][idx].astype("float32")
+            zmin, zmax, tinggi = -2.5, 2.5, max(120, H1 - 72)                                           # skala tetap: kategori SPI terbaca langsung
+            bar_tick = dict(tickvals=[-2, -1.5, -1, 0, 1, 2], ticktext=["−2", "−1,5", "−1", "0", "1", "2"])
+            sub_peta = f"Satu contoh iklim: {BULAN[bl - 1]} {th}. Urutan bulan ikut GCM, bukan prakiraan bulan itu."
+        else:
+            z = S_CELL
+            m = max(0.3, float(np.ceil(np.nanmax(np.abs(z[CELLS])) * 10) / 10))                         # skala menyesuaikan karena rata-rata periode kecil
+            zmin, zmax = -m, m
+            sub_peta = f"Rata-rata {W}. Skala menyesuaikan (±{p(m, 1)}); beda antar sel berasal dari fitur lokasi, bukan GCM."
+        Z, la, lo, (ii, jj) = kisi(z, CELLS)
         T = np.full(Z.shape, "", dtype=object); T[ii, jj] = KAB
-        m = max(5.0, float(np.nanmax(np.abs(dz))))
         bx, by = garis_batas(GJ)
         fig = go.Figure()
         if WIL != "Seluruh Banten":
             Zb, _, _, _ = kisi(np.ones(N))
             fig.add_trace(go.Heatmap(x=lo, y=la, z=Zb, colorscale=[[0, "#E3E7EB"], [1, "#E3E7EB"]], showscale=False, hoverinfo="skip"))
-        fig.add_trace(go.Heatmap(x=lo, y=la, z=Z, text=T, colorscale="RdYlBu_r", zmin=-m, zmax=m, hovertemplate="%{text}<br>%{z:+.1f} pp<extra></extra>", colorbar=dict(title="pp", thickness=10, len=0.85, x=1.0)))
+        fig.add_trace(go.Heatmap(x=lo, y=la, z=Z, text=T, colorscale="RdYlBu", zmin=zmin, zmax=zmax, zmid=0,
+                                 hovertemplate="%{text}<br>SPI %{z:+.2f}<extra></extra>",
+                                 colorbar=dict(title="SPI", thickness=10, len=0.85, x=1.0, **bar_tick)))
         fig.add_trace(go.Scatter(x=bx, y=by, mode="lines", line=dict(color="#334155", width=1), hoverinfo="skip", showlegend=False))
         fig.update_xaxes(visible=False); fig.update_yaxes(visible=False, scaleanchor="x", scaleratio=1)
-        tampil(rapikan(fig, H1, legenda=False), "peta")
+        tampil(rapikan(fig, tinggi, legenda=False), "peta")
+        st.caption(sub_peta)
     except Exception as e:
         galat("peta", e)
 
 # ---------------------------------------------------------------- baris 2
 e1, e2, e3 = st.columns([1.3, 1.15, 1.0], gap="small")
 with e1, st.container(border=True):
-    judul("Dampak per kab/kota", f"SPI-{K} · {W}")
+    judul("SPI per kab/kota", f"SPI-{K} · {W}")
     try:
-        t = pd.DataFrame({"kab": KAB, "d": KM[:, 2 + list(JEND).index(WIN)] - KM[:, 0]}).groupby("kab").agg(d=("d", "mean"), n=("d", "size")).sort_values("d")
+        t = pd.DataFrame({"kab": KAB, "s": S_CELL, "d": KM[:, J_W] - KM[:, 0]}).groupby("kab").agg(s=("s", "mean"), d=("d", "mean"), n=("s", "size")).sort_values("s")
         lemah, pil = (t["n"] < 10).to_numpy(), (t.index == WIL)
-        fig = go.Figure(go.Bar(x=t["d"], y=[f"{k}{'*' if l else ''}" for k, l in zip(t.index, lemah)], orientation="h",
-                               marker=dict(color=[COL["info"] if l else COL["bad"] for l in lemah], line=dict(color=[COL["ink"] if s else "rgba(0,0,0,0)" for s in pil], width=2)),
-                               text=[p(v, 1, True) for v in t["d"]], textposition="outside", cliponaxis=False, hovertemplate="%{y}: %{x:+.1f} pp<extra></extra>"))
-        fig.update_xaxes(range=[min(0, t["d"].min()) * 1.15, max(1.0, t["d"].max()) * 1.3], title_text="pp"); fig.update_yaxes(automargin=True)
+        warna = [COL["info"] if l else (COL["bad"] if v < 0 else COL["chirps"]) for l, v in zip(lemah, t["s"])]
+        fig = go.Figure(go.Bar(x=t["s"], y=[f"{k}{'*' if l else ''}" for k, l in zip(t.index, lemah)], orientation="h",
+                               marker=dict(color=warna, line=dict(color=[COL["ink"] if s else "rgba(0,0,0,0)" for s in pil], width=2)),
+                               text=[p(v, 2, True) for v in t["s"]], textposition="outside", cliponaxis=False,
+                               customdata=t["d"], hovertemplate="%{y}: SPI %{x:+.2f}<br>bulan kering %{customdata:+.1f} pp<extra></extra>"))
+        fig.add_vline(x=0, line_color="#94A3B8", line_width=1)
+        lim = max(0.3, float(t["s"].abs().max()))
+        fig.update_xaxes(range=[-lim * 1.5, lim * 1.5], title_text="SPI rata-rata"); fig.update_yaxes(automargin=True)
         tampil(rapikan(fig, H2, legenda=False), "kabkota")
     except Exception as e:
         galat("kab/kota", e)
@@ -387,4 +442,4 @@ with e3, st.container(border=True):
     w, h, t = ITEM[pick]
     st.markdown(f'<div class="dt" style="border-left-color:{w}"><b>{h}</b><span>{t}</span></div>', unsafe_allow_html=True)
 
-st.markdown(f'<div class="foot">SPI ≤ −1 = bulan kering · pp = poin persen · * kurang dari 10 sel · Sumber: CHIRPS, CMCC-ESM2 SSP370, GADM · Diperbarui {str(SUM.get("dibuat_utc", ""))[:10]}</div>', unsafe_allow_html=True)
+st.markdown(f'<div class="foot">SPI: ≤ −2 kering ekstrem · −2 s.d. −1,5 sangat kering · −1,5 s.d. −1 kering · −1 s.d. +1 normal · ≥ +1 basah · bulan kering = SPI ≤ −1 · pp = poin persen · * kurang dari 10 sel · Sumber: CHIRPS, CMCC-ESM2 SSP370, GADM · Diperbarui {str(SUM.get("dibuat_utc", ""))[:10]}</div>', unsafe_allow_html=True)
